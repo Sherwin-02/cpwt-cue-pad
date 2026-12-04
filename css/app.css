@@ -568,7 +568,9 @@ select.text-input { appearance: auto; }
   font-weight: 800; font-size: 15px; letter-spacing: 0.08em; text-transform: uppercase;
 }
 .sec-head::after { content: ""; flex: 1; height: 2px; background: linear-gradient(to right, var(--gold), rgba(194, 154, 69, 0)); order: 1; }
-.sec-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 60%; }
+.sec-name { flex: 0 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sec-head::after { min-width: 10px; }
+@media (max-width: 500px) { .sec-head { gap: 6px; font-size: 14px; letter-spacing: 0.04em; } .sec-head.collapsed .sec-count { display: none; } }
 .sec-count { order: 2; font-size: 12px; font-weight: 600; letter-spacing: 0.02em; text-transform: none; color: var(--cream); opacity: 0.75; white-space: nowrap; }
 button.sec-head { cursor: pointer; border-radius: 8px; }
 .sec-toggle { flex: 0 0 auto; width: 30px; height: 30px; display: inline-flex; align-items: center; justify-content: center; margin-left: -4px; border-radius: 8px; background: var(--maroon); color: var(--apricot); font-size: 16px; letter-spacing: 0; }

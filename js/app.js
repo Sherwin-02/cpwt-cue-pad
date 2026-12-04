@@ -10,7 +10,7 @@ import { sectionsOf, normalize, groupsOf, lastSectionId, moveTileTo } from './se
 import { renderPauseBtn, setupOrientationGuard, squareGrid } from './layout.js';
 import { createEditors, fmtPrecise } from './editor.js';
 
-export const APP_VERSION = '1.12.1';
+export const APP_VERSION = '1.12.2';
 
 const COLORS = [
   { key: 'none', name: 'None' },

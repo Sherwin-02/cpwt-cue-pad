@@ -251,6 +251,24 @@ await remote.setInputFiles('#filePicker', [{ name: 'notes.txt', mimeType: 'text/
 await remote.waitForTimeout(300);
 check((await remote.textContent('#banner')).includes('aren\'t audio') && await host.evaluate(() => window.cuepad.state.show.tiles.length) === 2, 'non-audio files are refused');
 
+// Sections show on the remote, and ▾ hides them there (this phone only)
+await host.evaluate(async () => {
+  const s = window.cuepad.state.show;
+  s.sections = [{ id: 'secA', name: 'Dance Night' }];
+  s.tiles[s.tiles.length - 1].section = 'secA';
+  window.cuepad.bus.dispatchEvent(new Event('change'));
+});
+await remote.waitForSelector('.sec-head', { timeout: 5000 }).catch(() => {});
+check((await remote.textContent('.sec-head .sec-name').catch(() => '')) === 'Dance Night', 'remote shows section headings');
+const rCount = () => remote.$$eval('#grid .tile[data-id]', (n) => n.length);
+const rAll = await rCount();
+await remote.click('.sec-head');
+check(await rCount() === rAll - 1 && (await remote.textContent('.sec-head .sec-toggle')) === '▸', 'remote ▾ hides the section on the phone');
+check(await host.$$eval('#grid .tile[data-id]', (n) => n.length) === 2, 'hiding on the phone doesn\'t hide it on the main iPad');
+await remote.screenshot({ path: path.join(fixtures, 'remote-sections.png') });
+await remote.click('.sec-head');
+check(await rCount() === rAll, 'remote ▸ shows it again');
+
 // 4. Forget on the main iPad: the remote is told and stops trying.
 await host.evaluate(() => window.cuepad.disconnectAll());
 await remote.waitForFunction(() => document.body.textContent.includes('disconnected this remote'), null, { timeout: 5000 }).catch(() => {});
