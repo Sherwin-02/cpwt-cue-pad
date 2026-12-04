@@ -11,7 +11,7 @@ import { sectionsOf, normalize, groupsOf, lastSectionId, moveTileTo } from './se
 import { renderPauseBtn, setupOrientationGuard, squareGrid } from './layout.js';
 import { createEditors, fmtPrecise } from './editor.js';
 
-export const APP_VERSION = '1.15.0';
+export const APP_VERSION = '1.16.0';
 
 const COLORS = [
   { key: 'none', name: 'None' },
@@ -324,6 +324,15 @@ export function seekBy(delta) {
   if (f) engine.seek(f.id, f.pos + delta);
 }
 
+// Loop button: the current cue repeats (between its trim points) until
+// stopped, or plays on to its end when turned off. Only this playback; the
+// tile's own Loop setting is unchanged.
+export function setLoop(on) {
+  const id = engine.focusId();
+  if (id) engine.setLoop(id, on);
+  if (transport) transport.update(focusInfo(), transportOpts());
+}
+
 export function seekTo(pos) {
   const id = engine.focusId();
   if (id) engine.seek(id, pos);
@@ -363,7 +372,7 @@ export function snapshot() {
         paused: !!(p && p.paused),
         stopping: !!(p && p.stopping),
         pos: p ? p.pos : null, dur: p ? p.duration : (engine.preps.get(t.id)?.playDuration ?? null),
-        loop: !!t.loop,
+        loop: p ? !!p.loop : !!t.loop,
         section: t.section ?? null,
       };
     }) : [],
@@ -1371,6 +1380,7 @@ async function init() {
     onSeekTo: (p) => { seekTo(p); updateTiles(); kick(); },
     onFadeToggle: (on) => setFadeMode(on),
     onFromStart: () => { fromStart(); updateTiles(); kick(); },
+    onLoop: (on) => { setLoop(on); updateTiles(); kick(); },
     onFadeIn: () => { fadeIn(); updateTiles(); kick(); },
     onFadeOut: () => { fadeAll(); updateTiles(); kick(); },
   });
@@ -1411,6 +1421,7 @@ async function init() {
     stepNext,
     setVolume: (v) => setVolume(v, true),
     seekBy: (d) => { seekBy(d); kick(); },
+    setLoop: (on) => { setLoop(on); kick(); },
     seekTo: (p) => { seekTo(p); kick(); },
     setFadeMode,
     openShow: openShowFromRemote,
@@ -1493,6 +1504,6 @@ function setupKeys() {
 }
 
 // Exposed for automated tests and the remote module.
-window.cuepad = { state, engine, resetAudio, setEq, openEqSheet, editors, openJoinSheet, openTileEditor, setVolume, seekBy, seekTo, setFadeMode, setFadeTime, fadeIn, fromStart, getVolume: () => volume, toggle, stopAll, fadeAll, pauseAll, go, stepNext, nextIndex, snapshot, bus, start, addFiles, remoteCount, pairedCount, disconnectAll };
+window.cuepad = { state, engine, resetAudio, setEq, openEqSheet, editors, openJoinSheet, openTileEditor, setVolume, seekBy, seekTo, setLoop, setFadeMode, setFadeTime, fadeIn, fromStart, getVolume: () => volume, toggle, stopAll, fadeAll, pauseAll, go, stepNext, nextIndex, snapshot, bus, start, addFiles, remoteCount, pairedCount, disconnectAll };
 
 init();

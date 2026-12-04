@@ -134,6 +134,21 @@ const tailOk = await page.evaluate(async (id) => {
 }, ids[0]);
 check(tailOk.headPeak > 0.3, `trimmed start skips the silence (peak ${tailOk.headPeak.toFixed(2)} in the first 0.1 s)`);
 check(tailOk.endFrame === Math.round(25 * tailOk.sr), 'end frame matches the end point');
+
+// Loop button on a trimmed cue: repeats between the trim points.
+await page.locator(`.tile[data-id="${ids[0]}"]`).dispatchEvent('pointerdown');
+await page.waitForFunction((id) => !!window.cuepad.engine.players.get(id)?.full, ids[0], { timeout: 10000 });
+await page.evaluate((id) => window.cuepad.engine.seek(id, 21.5), ids[0]);
+await page.waitForTimeout(200);
+await page.locator('#loopBtn').dispatchEvent('pointerdown');
+await page.waitForTimeout(100);
+const lsrc = await page.evaluate((id) => { const s = window.cuepad.engine.players.get(id).sources[0]; return { loop: s.loop, a: s.loopStart, b: s.loopEnd }; }, ids[0]);
+check(lsrc.loop && Math.abs(lsrc.a - tA.startAt) < 0.01 && Math.abs(lsrc.b - 25) < 0.01, `Loop repeats from the trim start to the trim end (${lsrc.a.toFixed(2)}–${lsrc.b.toFixed(2)})`);
+await page.waitForTimeout(2200);
+const lpos = await page.evaluate((id) => window.cuepad.engine.position(id), ids[0]);
+check(lpos && !lpos.stopping && lpos.pos < 2, `looped cue goes round past its end point (${lpos && lpos.pos.toFixed(2)} s)`);
+await page.locator('#stopAll').dispatchEvent('pointerdown');
+await page.waitForTimeout(200);
 await page.click('#editBtn');
 
 // ---- Join A (trimmed, 23 s) + B (20 s) with a 2 s crossfade

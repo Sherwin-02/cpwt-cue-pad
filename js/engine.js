@@ -620,24 +620,53 @@ export class Engine extends EventTarget {
     return id;
   }
 
-  // (Re)start a player's audio from `pos` seconds into the cue.
-  startFrom(pl, pos, rampIn = 0.02) {
+  // Turn looping on or off for a cue that is already playing (the Loop
+  // button). The audio is handed over to a new source at the same sample a
+  // few milliseconds ahead, so the change is seamless. Loops respect the
+  // tile's trim points.
+  setLoop(tileId, on) {
+    const pl = this.players.get(tileId);
+    if (!pl || pl.stopping || !this.ctx) return false;
+    on = !!on;
+    if (pl.loop === on) return true;
+    if (pl.paused) { pl.loop = on; this.emit('playback', { tileId, state: 'paused' }); return true; }
+    const at = this.ctx.currentTime + 0.03;
+    let pos = at - pl.t0;
+    if (pl.loop && pl.playDuration > 0) pos %= pl.playDuration;
+    pl.loop = on;
+    const headLen = pl.prep.headFrames / pl.prep.sampleRate;
+    // Past the in-memory head with the full track still decoding: the tail
+    // reads pl.loop when it is scheduled, so there is nothing to swap yet.
+    if (pos < pl.playDuration - 0.005 && (pl.full || !pl.prep.needsTail || pos < headLen - 0.05)) {
+      this.startFrom(pl, pos, 0, at);
+    }
+    this.emit('playback', { tileId, state: 'playing' });
+    return true;
+  }
+
+  // (Re)start a player's audio from `pos` seconds into the cue. With `at`,
+  // the old audio is swapped for the new at exactly that time with no dip.
+  startFrom(pl, pos, rampIn = 0.02, at = null) {
     const ctx = this.ctx;
     const now = ctx.currentTime;
     const { prep } = pl;
     const g = pl.gain.gain;
-    g.cancelScheduledValues(now);
-    g.setValueAtTime(g.value, now);
-    g.linearRampToValueAtTime(0, now + 0.01);
+    const t = at ?? now + 0.012;
+    if (at == null) {
+      g.cancelScheduledValues(now);
+      g.setValueAtTime(g.value, now);
+      g.linearRampToValueAtTime(0, now + 0.01);
+    }
     for (const s of pl.sources) {
       s.onended = null;
-      try { s.stop(now + 0.012); } catch {}
+      try { s.stop(t); } catch {}
     }
     pl.sources = [];
-    const t = now + 0.012;
     pl.t0 = t - pos;
-    g.setValueAtTime(0, t);
-    g.linearRampToValueAtTime(pl.vol, t + rampIn);
+    if (at == null) {
+      g.setValueAtTime(0, t);
+      g.linearRampToValueAtTime(pl.vol, t + rampIn);
+    }
     const headLen = prep.headFrames / prep.sampleRate;
     let src = null;
     if (pl.full) {
