@@ -1,4 +1,5 @@
-import { Engine } from './engine.js';
+import { Engine, eqIsFlat } from './engine.js';
+import { createEqPanel } from './eq.js';
 import * as db from './db.js';
 import * as backup from './backup.js';
 import { setupRemoteHost, openPairingSheet, remoteCount, disconnectAll, pairedCount } from './remote-host.js';
@@ -8,7 +9,7 @@ import { createReceiver } from './upload.js';
 import { renderPauseBtn, setupOrientationGuard, squareGrid } from './layout.js';
 import { createEditors, fmtPrecise } from './editor.js';
 
-export const APP_VERSION = '1.11.0';
+export const APP_VERSION = '1.14.0';
 
 const COLORS = [
   { key: 'none', name: 'None' },
@@ -944,6 +945,31 @@ function openShowsSheet() {
   openSheet('Shows', body);
 }
 
+// ---------------------------------------------------------------- EQ
+
+let eqSaveTimer = null;
+
+export function setEq(eq) {
+  const v = engine.setEq(eq);
+  renderEqBtn();
+  clearTimeout(eqSaveTimer);
+  eqSaveTimer = setTimeout(() => db.setMeta('eq', v).catch(() => {}), 300);
+  return v;
+}
+
+// The EQ button lights up while the EQ is changing the sound.
+function renderEqBtn() {
+  const b = $('#eqBtn');
+  if (!b) return;
+  const active = !eqIsFlat(engine.eq);
+  b.setAttribute('aria-pressed', String(active));
+  b.title = active ? 'EQ is shaping the main output' : 'EQ (flat)';
+}
+
+function openEqSheet() {
+  openSheet('EQ · Main output', createEqPanel(engine.eq, (v) => setEq(v)));
+}
+
 function openSettingsSheet() {
   const body = el('div', {});
   body.append(
@@ -1036,6 +1062,8 @@ async function init() {
 
   volume = await db.getMeta('masterVolume', 1);
   engine.setMasterGain(toGain(volume));
+  engine.setEq(await db.getMeta('eq', null));
+  renderEqBtn();
   volumeRail = createVolumeRail($('#volume'), { value: volume, onChange: (v) => setVolume(v) });
   state.fadeMode = !!(await db.getMeta('fadeMode', false));
   state.fadeTime = Number(await db.getMeta('fadeTime', 5)) || 5;
@@ -1103,6 +1131,7 @@ async function init() {
   $('#showBtn').addEventListener('click', openShowsSheet);
   $('#stopAll').addEventListener('pointerdown', (e) => { e.preventDefault(); stopAll(); kick(); });
   $('#settingsBtn').addEventListener('click', openSettingsSheet);
+  $('#eqBtn').addEventListener('click', openEqSheet);
   $('#pauseAll').addEventListener('pointerdown', (e) => { e.preventDefault(); pauseAll(); updateTiles(); kick(); });
   setupOrientationGuard({ onStopAll: () => { stopAll(); kick(); } });
   $('#goBtn').addEventListener('pointerdown', (e) => { e.preventDefault(); go(); kick(); });
@@ -1154,6 +1183,6 @@ function setupKeys() {
 }
 
 // Exposed for automated tests and the remote module.
-window.cuepad = { state, engine, editors, openJoinSheet, openTileEditor, setVolume, seekBy, seekTo, setFadeMode, setFadeTime, fadeIn, fromStart, getVolume: () => volume, toggle, stopAll, fadeAll, pauseAll, go, stepNext, nextIndex, snapshot, bus, start, addFiles, remoteCount, pairedCount, disconnectAll };
+window.cuepad = { state, engine, setEq, openEqSheet, editors, openJoinSheet, openTileEditor, setVolume, seekBy, seekTo, setFadeMode, setFadeTime, fadeIn, fromStart, getVolume: () => volume, toggle, stopAll, fadeAll, pauseAll, go, stepNext, nextIndex, snapshot, bus, start, addFiles, remoteCount, pairedCount, disconnectAll };
 
 init();

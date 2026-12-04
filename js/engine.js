@@ -13,6 +13,31 @@
 
 export const HEAD_SECONDS = 15;
 
+// Main-output EQ: a simple three-band tone control after the master volume.
+//   master gain -> headroom gain -> low shelf -> mid peak -> high shelf -> speakers
+// A band at 0 dB is transparent. When a band is boosted, the headroom gain
+// turns the signal down by the same amount first, so a boost can't clip.
+export const EQ_RANGE = 12; // dB either way
+export const EQ_BANDS = [
+  { id: 'low', label: 'Low', type: 'lowshelf', freq: 120, hint: 'Bass, below about 120 Hz' },
+  { id: 'mid', label: 'Mid', type: 'peaking', freq: 1000, q: 0.8, hint: 'Voices and body, around 1 kHz' },
+  { id: 'high', label: 'High', type: 'highshelf', freq: 8000, hint: 'Brightness, above about 8 kHz' },
+];
+export const EQ_FLAT = Object.freeze({ on: true, low: 0, mid: 0, high: 0 });
+
+export function normalizeEq(eq) {
+  const out = { on: !(eq && eq.on === false) };
+  for (const b of EQ_BANDS) {
+    const v = Number(eq && eq[b.id]);
+    out[b.id] = isFinite(v) ? Math.max(-EQ_RANGE, Math.min(EQ_RANGE, Math.round(v * 2) / 2)) : 0;
+  }
+  return out;
+}
+
+export function eqIsFlat(eq) {
+  return !eq.on || EQ_BANDS.every((b) => !eq[b.id]);
+}
+
 export class Engine extends EventTarget {
   constructor(loadBytes) {
     super();
@@ -20,6 +45,8 @@ export class Engine extends EventTarget {
     this.ctx = null;
     this.master = null;
     this.masterGain = 1;
+    this.eq = { ...EQ_FLAT };
+    this.eqNodes = null; // { pre, bands: [BiquadFilterNode] } for the current context
     this.preps = new Map(); // tileId -> { status, head, playDuration, trackDuration, sig, error }
     this.players = new Map(); // tileId -> player
     this.queue = Promise.resolve();
@@ -32,7 +59,7 @@ export class Engine extends EventTarget {
     this.ctx = new AC({ latencyHint: 'interactive' });
     this.master = this.ctx.createGain();
     this.master.gain.value = this.masterGain;
-    this.master.connect(this.ctx.destination);
+    this.master.connect(this.buildEq(this.ctx));
     this.ctx.addEventListener('statechange', () => this.emit('contextstate'));
     return this.ctx;
   }
@@ -149,6 +176,46 @@ export class Engine extends EventTarget {
       this.master.gain.cancelScheduledValues(now);
       this.master.gain.setTargetAtTime(this.masterGain, now, 0.03);
     }
+  }
+
+  // Build the EQ chain into `ctx.destination`; returns the node to feed it.
+  buildEq(ctx) {
+    const pre = ctx.createGain();
+    const bands = EQ_BANDS.map((b) => {
+      const f = ctx.createBiquadFilter();
+      f.type = b.type;
+      f.frequency.value = b.freq;
+      if (b.q) f.Q.value = b.q;
+      return f;
+    });
+    pre.connect(bands[0]);
+    for (let i = 1; i < bands.length; i++) bands[i - 1].connect(bands[i]);
+    bands[bands.length - 1].connect(ctx.destination);
+    this.eqNodes = { pre, bands };
+    this.applyEq(true);
+    return pre;
+  }
+
+  // Set the main-output EQ ({ on, low, mid, high } in dB). Applied smoothly.
+  setEq(eq) {
+    this.eq = normalizeEq(eq);
+    this.applyEq(false);
+    return this.eq;
+  }
+
+  applyEq(instant) {
+    const n = this.eqNodes;
+    if (!n || !this.ctx) return;
+    const db = EQ_BANDS.map((b) => (this.eq.on ? this.eq[b.id] : 0));
+    const headroom = Math.pow(10, -Math.max(0, ...db) / 20);
+    const now = this.ctx.currentTime;
+    const set = (param, v) => {
+      if (instant) { param.value = v; return; }
+      param.cancelScheduledValues(now);
+      param.setTargetAtTime(v, now, 0.04);
+    };
+    n.bands.forEach((f, i) => set(f.gain, db[i]));
+    set(n.pre.gain, headroom);
   }
 
   isPlaying(tileId) {
