@@ -423,6 +423,7 @@ function renderStatus() {
   status.textContent = '';
   // Shown here rather than in the banner so the tiles don't move mid-show.
   if (state.uploadMsg) { status.append(state.uploadMsg); return; }
+  if (state.audioMsg) { status.append(el('span', { class: 'audio-note' }, state.audioMsg)); return; }
   if (!tiles.length) return;
   if (errors) status.append(el('span', { class: 'warn' }, `${errors} failed · `));
   status.append(ready === tiles.length ? `All ${ready} ready` : `Loading ${ready}/${tiles.length}`);
@@ -435,7 +436,8 @@ function renderBanner() {
   let msg = state.bannerMsg;
   let info = false;
   if (!msg && errors) msg = `${errors} cue${errors > 1 ? 's' : ''} could not be loaded. Open Edit and replace the audio.`;
-  if (!msg && state.started && engine.ctx && engine.ctx.state !== 'running') msg = 'Audio is paused by the iPad. Tap anywhere to turn it back on.';
+  if (!msg && state.started && engine.lost) msg = LOST_MSG;
+  else if (!msg && state.started && engine.ctx && !engine.running) msg = 'Audio is paused by the iPad. Tap anywhere to turn it back on.';
   if (msg && msg === state.bannerMsg) info = true;
   b.hidden = !msg;
   b.textContent = msg || '';
@@ -807,9 +809,38 @@ function triggerTile(id) {
 
 // ---------------------------------------------------------------- overlay / audio unlock
 
+const LOST_MSG = 'The iPad stopped the audio when the output changed. Tap anywhere to bring the sound back.';
+
 function showOverlay(msg) {
   $('#startMsg').textContent = msg;
   $('#startOverlay').hidden = false;
+}
+
+// Called first on every tap and key press: if the audio output was lost and
+// couldn't be restarted automatically, rebuild it inside this gesture, so
+// the sound comes back and the tap itself works normally.
+function recoverAudio() {
+  if (!state.started) return;
+  if (engine.recoverOnGesture() && $('#startMsg').textContent === LOST_MSG) $('#startOverlay').hidden = true;
+}
+
+// Rebuild the audio output on request (Settings > Reset audio).
+export function resetAudio() {
+  if (!state.started) return start();
+  const done = engine.reset();
+  $('#startOverlay').hidden = true;
+  return done;
+}
+
+function onAudioReset({ reason }) {
+  if (reason === 'manual') state.audioMsg = 'Audio reset';
+  else state.audioMsg = `Audio output changed · sound restarted ${new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' })}`;
+  clearTimeout(onAudioReset.timer);
+  onAudioReset.timer = setTimeout(() => { state.audioMsg = null; renderStatus(); }, 12000);
+  renderStatus();
+  renderBanner();
+  updateTiles();
+  notify();
 }
 
 async function start() {
@@ -1228,8 +1259,22 @@ function openSettingsSheet() {
       numInput(state.fadeTime, { step: 0.5, min: 0.5, max: 30 }, (v) => setFadeTime(v)),
       'Used by the Fade in and Fade out buttons and the Esc key. Default 5 s.'),
     el('div', { class: 'divider' }),
+    field('Audio output',
+      el('div', { class: 'btn-row' }, el('button', {
+        class: 'btn', type: 'button', id: 'resetAudioBtn',
+        onclick: async () => { sheet().close(); await resetAudio(); },
+      }, 'Reset audio')),
+      `Cue Pad restarts the audio by itself when the audio interface or USB hub drops out or comes back. If the sound is ever silent anyway, tap Reset audio: anything playing carries on. ${audioInfo()}`),
+    el('div', { class: 'divider' }),
     el('div', { class: 'muted' }, `Cue Pad ${APP_VERSION}`));
   openSheet('Settings', body);
+}
+
+function audioInfo() {
+  const c = engine.ctx;
+  if (!c) return '';
+  const st = engine.lost ? 'lost' : c.state;
+  return `Now: ${st}, ${Math.round(c.sampleRate / 100) / 10} kHz${engine.resets ? `, reconnected ${engine.resets}×` : ''}.`;
 }
 
 function storageInfo() {
@@ -1344,8 +1389,16 @@ async function init() {
   engine.addEventListener('playback', () => { kick(); notify(); });
   engine.addEventListener('contextstate', () => {
     renderBanner();
-    if (state.started && engine.ctx && engine.ctx.state !== 'running') showOverlay('Tap anywhere to turn audio back on');
+    if (!state.started) return;
+    if (engine.lost) showOverlay(LOST_MSG);
+    else if (!engine.running) showOverlay('Tap anywhere to turn audio back on');
+    // The output came back by itself: take the lost-audio screen away.
+    else if ($('#startMsg').textContent === LOST_MSG) $('#startOverlay').hidden = true;
   });
+  engine.addEventListener('audioreset', (e) => onAudioReset(e.detail));
+  // Capture phase, so it runs before the tile/GO/key handlers of the same tap.
+  window.addEventListener('pointerdown', recoverAudio, true);
+  window.addEventListener('keydown', recoverAudio, true);
 
   setupRemoteHost({
     toggle: (id) => { toggle(id); kick(); },
@@ -1406,7 +1459,8 @@ async function init() {
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') {
       requestWakeLock();
-      if (state.started && engine.ctx && engine.ctx.state !== 'running') showOverlay('Tap anywhere to turn audio back on');
+      if (state.started && engine.lost) showOverlay(LOST_MSG);
+      else if (state.started && engine.ctx && !engine.running) showOverlay('Tap anywhere to turn audio back on');
     }
   });
 
@@ -1439,6 +1493,6 @@ function setupKeys() {
 }
 
 // Exposed for automated tests and the remote module.
-window.cuepad = { state, engine, setEq, openEqSheet, editors, openJoinSheet, openTileEditor, setVolume, seekBy, seekTo, setFadeMode, setFadeTime, fadeIn, fromStart, getVolume: () => volume, toggle, stopAll, fadeAll, pauseAll, go, stepNext, nextIndex, snapshot, bus, start, addFiles, remoteCount, pairedCount, disconnectAll };
+window.cuepad = { state, engine, resetAudio, setEq, openEqSheet, editors, openJoinSheet, openTileEditor, setVolume, seekBy, seekTo, setFadeMode, setFadeTime, fadeIn, fromStart, getVolume: () => volume, toggle, stopAll, fadeAll, pauseAll, go, stepNext, nextIndex, snapshot, bus, start, addFiles, remoteCount, pairedCount, disconnectAll };
 
 init();

@@ -10,8 +10,23 @@
 //
 // 40 heads of 15 s stereo at 48 kHz is about 230 MB, versus roughly 3 GB if
 // every track were fully decoded.
+//
+// Recovering from a lost output (e.g. a USB audio interface that drops out
+// for a moment). iPadOS moves the sound to the built-in speakers and back,
+// but Safari's AudioContext often dies on that route change (WebKit bug
+// 232640): it goes suspended/"interrupted", or keeps "running" with a frozen
+// clock, and never recovers. A watchdog notices within about 0.7 s and
+// rebuilds the context straight away. The decoded heads are plain
+// AudioBuffers, so nothing reloads, and a cue that was playing carries on
+// from where it would be by now, through whatever output iPadOS has
+// selected. If iPadOS refuses to start the new context without a tap, the
+// screen asks for one and the tap brings the sound straight back, in time.
 
 export const HEAD_SECONDS = 15;
+// The context counts as lost when its clock has not moved for this long.
+export const STALL_MS = 700;
+// How long a rebuilt context may take to start before we ask for a tap.
+export const START_WAIT_MS = 1500;
 
 // Main-output EQ: a simple three-band tone control after the master volume.
 //   master gain -> headroom gain -> low shelf -> mid peak -> high shelf -> speakers
@@ -51,37 +66,228 @@ export class Engine extends EventTarget {
     this.players = new Map(); // tileId -> player
     this.queue = Promise.resolve();
     this.loadGeneration = 0;
+    // Output health (see the note at the top).
+    this.ctxRan = false; // the current context has been running at least once
+    this.starting = false; // resume() requested from a gesture, not settled yet
+    this.lost = false; // was running, now suspended/interrupted or its clock froze
+    this.everRan = false; // some context has run (audio was started by a tap)
+    this.pendingSince = 0; // a rebuilt context is waiting to start
+    this.lastResetAt = -1e9;
+    this.resets = 0;
+    this.lastCt = null;
+    this.lastAdvance = 0;
+    this.lastNudge = 0;
+    this.watchdog = null;
+    try {
+      const md = navigator.mediaDevices;
+      if (md && md.addEventListener) md.addEventListener('devicechange', () => this.onDeviceChange());
+    } catch {}
   }
 
   ensureContext() {
     if (this.ctx) return this.ctx;
     const AC = window.AudioContext || window.webkitAudioContext;
-    this.ctx = new AC({ latencyHint: 'interactive' });
-    this.master = this.ctx.createGain();
+    const ctx = new AC({ latencyHint: 'interactive' });
+    this.ctx = ctx;
+    this.ctxRan = ctx.state === 'running';
+    if (this.ctxRan) this.everRan = true;
+    this.lastCt = null;
+    this.master = ctx.createGain();
     this.master.gain.value = this.masterGain;
-    this.master.connect(this.buildEq(this.ctx));
-    this.ctx.addEventListener('statechange', () => this.emit('contextstate'));
-    return this.ctx;
+    this.master.connect(this.buildEq(ctx));
+    ctx.addEventListener('statechange', () => {
+      if (ctx !== this.ctx) return;
+      if (ctx.state === 'running') { this.ctxRan = true; this.everRan = true; this.pendingSince = 0; this.lastCt = null; }
+      this.check();
+      this.emit('contextstate');
+    });
+    if (!this.watchdog) this.watchdog = setInterval(() => this.check(), 200);
+    return ctx;
   }
 
+  // True when a tap can start sound now (or the moment a pending resume lands).
   get running() {
-    return !!this.ctx && this.ctx.state === 'running';
+    return !!this.ctx && !this.lost && (this.ctx.state === 'running' || this.starting);
   }
 
   // Must be called from a user gesture (iOS requirement).
   async unlock() {
-    const ctx = this.ensureContext();
+    if (this.needsReset()) return this.reset();
+    this.ensureContext();
+    return this.startContext();
+  }
+
+  // Resume the current context and push a silent sample through it, which is
+  // what iOS needs to really open the output. Call from a user gesture.
+  startContext() {
+    const ctx = this.ctx;
     try {
       // Play through the ring/silent switch on iPhone/iPad.
       if (navigator.audioSession) navigator.audioSession.type = 'playback';
     } catch {}
-    try { await ctx.resume(); } catch {}
-    const b = ctx.createBuffer(1, 1, ctx.sampleRate);
-    const s = ctx.createBufferSource();
-    s.buffer = b;
-    s.connect(ctx.destination);
-    s.start();
+    this.starting = true;
+    const settle = () => {
+      if (ctx !== this.ctx || !this.starting) return;
+      this.starting = false;
+      this.check();
+      this.emit('contextstate');
+    };
+    let resumed;
+    try { resumed = Promise.resolve(ctx.resume()).catch(() => {}); } catch { resumed = Promise.resolve(); }
+    try {
+      const s = ctx.createBufferSource();
+      s.buffer = ctx.createBuffer(1, 1, ctx.sampleRate);
+      s.connect(ctx.destination);
+      s.start();
+    } catch {}
     this.emit('contextstate');
+    // resume() can hang on iOS after an interruption; don't wait forever.
+    const timeout = new Promise((r) => setTimeout(r, 1500));
+    return Promise.race([resumed, timeout]).then(settle);
+  }
+
+  // Should the next gesture rebuild the audio output? Yes when it was lost
+  // and the automatic rebuild could not get going without a tap.
+  needsReset() {
+    return !!this.ctx && this.lost;
+  }
+
+  // Called at the start of every tap/key press. Returns true if it rebuilt.
+  recoverOnGesture() {
+    if (!this.needsReset()) return false;
+    this.reset('tap');
+    return true;
+  }
+
+  // An audio device came or went (where Safari reports it): rebuild the
+  // output straight away so the sound follows the new route.
+  onDeviceChange() {
+    if (!this.ctx || !this.everRan) return;
+    clearTimeout(this.deviceTimer);
+    this.deviceTimer = setTimeout(() => this.reset('device'), 250);
+  }
+
+  // Watchdog: is the context still producing audio? It's "lost" when it has
+  // been running before and is now suspended/interrupted/closed, or claims to
+  // run but its clock has stopped. A lost output is rebuilt at once, with
+  // playing cues carrying on in time (see reset()).
+  check() {
+    const ctx = this.ctx;
+    if (!ctx) return;
+    const now = performance.now();
+    if (!this.ctxRan) {
+      // A rebuilt context that iPadOS won't start without a tap.
+      if (this.pendingSince && !this.lost && now - this.pendingSince > START_WAIT_MS) {
+        this.lost = true;
+        this.emit('contextstate');
+      }
+      return;
+    }
+    // In the background iPadOS may pause audio on purpose; deal with it
+    // when the app is back on screen.
+    if (document.hidden) { this.lastCt = null; return; }
+    let lost = this.lost;
+    if (ctx.state !== 'running') {
+      if (!this.starting) lost = true;
+    } else {
+      const ct = ctx.currentTime;
+      if (this.lastCt === null || ct > this.lastCt + 0.001) {
+        this.lastCt = ct;
+        this.lastAdvance = now;
+        lost = false;
+      } else if (now - this.lastAdvance > STALL_MS) {
+        lost = true;
+      }
+    }
+    if (lost && !this.lost) {
+      // A flapping connection: at most one rebuild a second.
+      if (now - this.lastResetAt < 1000) return;
+      console.warn('Audio output lost:', ctx.state, 'clock', ctx.currentTime.toFixed(3));
+      this.reset('lost');
+      return;
+    }
+    if (lost !== this.lost) {
+      this.lost = lost;
+      this.emit('contextstate');
+    }
+  }
+
+  // Wall-clock moment (performance.now() ms) at which the cue was at 0 s, so
+  // a cue can carry on "in time" across a rebuild, as if it never stopped.
+  // Taken from the audio clock while that clock is healthy.
+  anchorFor(pl, now) {
+    const ctx = this.ctx;
+    if (this.ctxRan && ctx && this.lastCt !== null) {
+      // Audio clock time at the last moment it was seen moving.
+      const pos = this.lastCt - pl.t0;
+      return this.lastAdvance - pos * 1000;
+    }
+    return pl.liveAnchor != null ? pl.liveAnchor : now - (ctx ? (ctx.currentTime - pl.t0) * 1000 : 0);
+  }
+
+  // Throw the audio context away and build a fresh one. Prepared heads are
+  // kept. Cues that were playing carry on from where they would be by now
+  // (so the sound stays in time with the stage); paused cues stay paused.
+  // Works without a tap where iPadOS allows it; if the new context won't
+  // start within START_WAIT_MS it's marked lost and the next tap retries.
+  reset(reason = 'manual') {
+    clearTimeout(this.deviceTimer);
+    const old = this.ctx;
+    const now = performance.now();
+    this.lastResetAt = now;
+    const carry = [];
+    for (const pl of [...this.players.values()]) {
+      if (!pl.paused && !pl.stopping) pl.liveAnchor = this.anchorFor(pl, now);
+      for (const s of pl.sources) {
+        s.onended = null;
+        try { s.stop(); } catch {}
+      }
+      pl.sources = [];
+      try { pl.gain.disconnect(); } catch {}
+      if (pl.stopping) {
+        this.players.delete(pl.tileId);
+        this.emit('playback', { tileId: pl.tileId, state: 'ended' });
+        continue;
+      }
+      if (!pl.paused) carry.push(pl);
+    }
+    if (old) {
+      try { Promise.resolve(old.close()).catch(() => {}); } catch {}
+    }
+    this.ctx = null;
+    this.master = null;
+    this.lost = false;
+    this.starting = false;
+    const ctx = this.ensureContext();
+    this.pendingSince = ctx.state === 'running' ? 0 : now;
+    for (const pl of this.players.values()) {
+      pl.gain = ctx.createGain();
+      pl.gain.gain.value = 0;
+      pl.gain.connect(this.master);
+    }
+    const ended = [];
+    for (const pl of carry) {
+      let pos = (now - pl.liveAnchor) / 1000;
+      if (pl.loop && pl.playDuration > 0) pos %= pl.playDuration;
+      if (!pl.loop && pos >= pl.playDuration - 0.05) { ended.push(pl); continue; }
+      this.startFrom(pl, Math.max(0, pos), 0.03);
+    }
+    for (const pl of ended) {
+      this.players.delete(pl.tileId);
+      this.emit('playback', { tileId: pl.tileId, state: 'ended' });
+    }
+    // A full-track decode that was in flight on the old context is redone.
+    for (const pl of this.players.values()) {
+      if (pl.prep.needsTail && !pl.full) {
+        pl.tailState = 'loading';
+        this.attachTail(pl.tile, pl.prep, pl, pl.finalize);
+      }
+    }
+    this.resets++;
+    const started = this.startContext();
+    this.emit('contextstate');
+    this.emit('audioreset', { reason, carried: carry.filter((p) => !ended.includes(p)).map((p) => p.tileId) });
+    return started;
   }
 
   emit(type, detail) {
@@ -112,7 +318,7 @@ export class Engine extends EventTarget {
   // memory low. Tiles already prepared with the same track/start are kept.
   loadShow(tiles) {
     const gen = ++this.loadGeneration;
-    const ctx = this.ensureContext();
+    this.ensureContext();
     const wanted = new Set(tiles.map((t) => t.id));
     for (const id of [...this.preps.keys()]) {
       if (!wanted.has(id) && !this.players.has(id)) this.preps.delete(id);
@@ -136,14 +342,22 @@ export class Engine extends EventTarget {
         p.status = 'loading';
         this.emit('prep', { tileId: tile.id });
         try {
-          const bytes = await this.loadBytes(tile.trackId);
-          const full = await ctx.decodeAudioData(bytes);
+          let full = null;
+          // Retry once if the audio context was rebuilt mid-decode.
+          for (let attempt = 0; !full; attempt++) {
+            const ctx = this.ensureContext();
+            try {
+              full = await ctx.decodeAudioData(await this.loadBytes(tile.trackId));
+            } catch (err) {
+              if (attempt > 0 || ctx === this.ctx) throw err;
+            }
+          }
           const { startFrame, endFrame } = Engine.trimFrames(tile, full.length, full.sampleRate);
           const headFrames = Math.min(
             Math.round(HEAD_SECONDS * full.sampleRate),
             endFrame - startFrame
           );
-          const head = ctx.createBuffer(full.numberOfChannels, Math.max(1, headFrames), full.sampleRate);
+          const head = this.ctx.createBuffer(full.numberOfChannels, Math.max(1, headFrames), full.sampleRate);
           for (let c = 0; c < full.numberOfChannels; c++) {
             head.copyToChannel(full.getChannelData(c).subarray(startFrame, startFrame + headFrames), c);
           }
@@ -278,7 +492,7 @@ export class Engine extends EventTarget {
     const finalize = () => {
       if (this.players.get(tile.id) === player) {
         this.players.delete(tile.id);
-        try { gain.disconnect(); } catch {}
+        try { player.gain.disconnect(); } catch {}
         this.emit('playback', { tileId: tile.id, state: 'ended' });
       }
     };
@@ -296,26 +510,31 @@ export class Engine extends EventTarget {
 
   async attachTail(tile, prep, player, finalize) {
     const ctx = this.ctx;
+    // A reset starts a new decode on the new context; older ones bow out.
+    const token = player.tailToken = (player.tailToken || 0) + 1;
+    const stale = () => player.stopping || this.players.get(tile.id) !== player || player.tailToken !== token;
     try {
       const bytes = await this.loadBytes(tile.trackId);
-      if (player.stopping || this.players.get(tile.id) !== player) return;
+      if (stale()) return;
       const full = await ctx.decodeAudioData(bytes);
-      if (player.stopping || this.players.get(tile.id) !== player) return;
+      if (stale()) return;
       player.full = full;
       // Paused while decoding: resume() will play from the full buffer.
       if (player.paused) { player.tailState = 'ready'; return; }
       const src = ctx.createBufferSource();
       src.buffer = full;
       src.connect(player.gain);
-      const endSec = prep.endFrame / full.sampleRate;
+      // Positions in seconds use the head's rate: a rebuilt context may run
+      // at a different sample rate, so frame counts don't carry over.
+      const endSec = prep.endFrame / prep.sampleRate;
       if (player.loop) {
         src.loop = true;
-        src.loopStart = prep.startFrame / full.sampleRate;
+        src.loopStart = prep.startFrame / prep.sampleRate;
         src.loopEnd = endSec;
       }
       const headLen = prep.headFrames / prep.sampleRate;
       const when = player.t0 + headLen;
-      const offset = (prep.startFrame + prep.headFrames) / full.sampleRate;
+      const offset = (prep.startFrame + prep.headFrames) / prep.sampleRate;
       // A looping source ignores the duration; otherwise it stops at the trim end.
       const dur = (from) => (player.loop ? undefined : Math.max(0.001, endSec - from));
       if (when > ctx.currentTime + 0.01) {
@@ -331,6 +550,7 @@ export class Engine extends EventTarget {
       player.sources.push(src);
       if (!player.loop) src.onended = finalize;
     } catch (err) {
+      if (stale()) return;
       console.error('Tail decode failed', err);
       player.tailState = 'error';
       // Let the head finish, then end.
@@ -421,8 +641,8 @@ export class Engine extends EventTarget {
     const headLen = prep.headFrames / prep.sampleRate;
     let src = null;
     if (pl.full) {
-      const startSec = prep.startFrame / pl.full.sampleRate;
-      const endSec = prep.endFrame / pl.full.sampleRate;
+      const startSec = prep.startFrame / prep.sampleRate;
+      const endSec = prep.endFrame / prep.sampleRate;
       src = ctx.createBufferSource();
       src.buffer = pl.full;
       if (pl.loop) { src.loop = true; src.loopStart = startSec; src.loopEnd = endSec; }

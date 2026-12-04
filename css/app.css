@@ -609,6 +609,7 @@ body.dragging, body.dragging * { cursor: grabbing !important; }
 .ask p { margin: 0 0 12px; line-height: 1.45; }
 .ask .text-input { width: 100%; margin-bottom: 12px; }
 .ask-row { justify-content: flex-end; }
+.status .audio-note { color: var(--white); font-weight: 600; }
 
 /* EQ sheet */
 .eq-on { flex-wrap: wrap; }

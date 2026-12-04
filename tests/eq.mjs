@@ -116,6 +116,12 @@ st = await page.evaluate(() => ({ eq: window.cuepad.engine.eq, g: window.cuepad.
 check(st.eq.on && st.eq.low === 6 && st.g === 6, 'EQ saved and re-applied after reload');
 check(await page.getAttribute('#eqBtn', 'aria-pressed') === 'true', 'EQ button lit after reload');
 
+// A rebuilt audio output (USB dropout recovery / Settings > Reset audio) keeps the EQ.
+await page.evaluate(() => window.cuepad.resetAudio());
+await page.waitForTimeout(300);
+st = await page.evaluate(() => ({ g: window.cuepad.engine.eqNodes.bands.map((b) => b.gain.value), ctxOk: window.cuepad.engine.eqNodes.pre.context === window.cuepad.engine.ctx }));
+check(st.ctxOk && st.g[0] === 6, 'EQ rebuilt with its settings after Reset audio');
+
 // Plays through the EQ.
 await page.click('#editBtn');
 await page.setInputFiles('#filePicker', files.slice(0, 1));
