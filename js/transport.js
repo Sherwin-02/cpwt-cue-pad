@@ -105,7 +105,7 @@ export function createTransport(root, { onSeekBy, onSeekTo, onFadeToggle, onFrom
         return;
       }
       root.classList.remove('armed');
-      const label = `${f.n}. ${f.label}${f.paused ? ' (paused)' : ''}`;
+      const label = `${f.n ? `${f.n}. ` : ''}${f.label}${f.paused ? ' (paused)' : ''}`;
       if (name.textContent !== label) name.textContent = label;
       if (String(slider.max) !== String(f.dur)) slider.max = String(Math.max(0.1, f.dur));
       if (!dragging) {

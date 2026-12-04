@@ -118,9 +118,10 @@ input, select { font: inherit; }
   -webkit-overflow-scrolling: touch;
   align-content: start;
   grid-template-columns: repeat(var(--cols, 6), var(--tile, 120px));
-  grid-auto-rows: var(--row-h, 120px);
+  grid-auto-rows: auto;
   justify-content: center;
 }
+.grid > .tile { height: var(--row-h, 120px); }
 .grid.fits { overflow: hidden; touch-action: none; }
 
 .tile {
@@ -556,3 +557,44 @@ body.remote-pairing #remoteAddBtn { display: none; }
 .join-status { margin-top: 10px; }
 select.text-input { appearance: auto; }
 .field[hidden] { display: none; }
+
+/* Sections: a heading row across the grid; each section starts a new row */
+.sec-head {
+  grid-column: 1 / -1;
+  height: 34px;
+  display: flex; align-items: center; gap: 10px;
+  padding: 0 4px; margin: 0;
+  background: none; border: none; color: var(--apricot); text-align: left;
+  font-weight: 800; font-size: 15px; letter-spacing: 0.08em; text-transform: uppercase;
+}
+.sec-head::after { content: ""; flex: 1; height: 2px; background: linear-gradient(to right, var(--gold), rgba(194, 154, 69, 0)); order: 1; }
+.sec-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 60%; }
+.sec-count { order: 2; font-size: 12px; font-weight: 600; letter-spacing: 0.02em; text-transform: none; color: var(--cream); opacity: 0.75; white-space: nowrap; }
+button.sec-head { cursor: pointer; border-radius: 8px; }
+button.sec-head .sec-count { opacity: 1; color: var(--apricot); }
+.sec-empty {
+  grid-column: 1 / -1; height: 52px;
+  display: flex; align-items: center; justify-content: center;
+  border: 2px dashed rgba(242, 183, 142, 0.45); border-radius: var(--radius);
+  color: var(--cream); opacity: 0.8; font-size: 14px;
+}
+/* Drag to rearrange (Edit mode) */
+.drag-ghost {
+  position: fixed; left: 0; top: 0; z-index: 80; pointer-events: none; margin: 0;
+  opacity: 0.92; box-shadow: 0 12px 30px rgba(0, 0, 0, 0.55); border-style: solid !important;
+  border-color: var(--apricot) !important; rotate: 2deg;
+}
+.tile.drag-source { opacity: 0.3; }
+.tile.drop-before { box-shadow: -7px 0 0 -1px var(--ok); }
+.tile.drop-after { box-shadow: 7px 0 0 -1px var(--ok); }
+.sec-head.drop-into, .sec-empty.drop-into { background: rgba(123, 196, 127, 0.18); outline: 2px solid var(--ok); border-radius: 8px; }
+body.dragging, body.dragging * { cursor: grabbing !important; }
+.grid.editing .tile:not(.add) { touch-action: pan-y; }
+
+/* In-app dialogs (never block the page, so audio keeps going) */
+.ask { border: 1px solid rgba(194, 154, 69, 0.6); border-radius: 16px; background: var(--wine); color: var(--cream); padding: 20px; width: min(440px, 92vw); }
+.ask::backdrop { background: rgba(0, 0, 0, 0.6); }
+.ask h2 { margin: 0 0 8px; font-size: 19px; color: var(--apricot); }
+.ask p { margin: 0 0 12px; line-height: 1.45; }
+.ask .text-input { width: 100%; margin-bottom: 12px; }
+.ask-row { justify-content: flex-end; }

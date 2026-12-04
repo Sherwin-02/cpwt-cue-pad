@@ -31,7 +31,7 @@ On the day:
 | ◣ Fade out | Fades everything playing out, then stops |
 | ⏹ Stop all | Stops everything immediately |
 | ⚙︎ Settings | Fade in / Fade out time (default 5 seconds) |
-| Edit | Add, rename, recolour, reorder or delete cues and change their settings. Taps don't play in Edit mode (use Preview) |
+| Edit | Add, rename, recolour, drag to rearrange or delete cues, add sections, and change cue settings. Taps don't play in Edit mode (use Preview). Audio that's already playing carries on |
 | Show name | Switch shows, create, rename, duplicate, delete, export or import a backup |
 
 ## GO: running the show in order
@@ -47,6 +47,14 @@ The **Next** box beside **GO** shows the cue that GO will play, and that tile ha
 - A Bluetooth keyboard or page-turner pedal works too: **Space, Enter, Page Down, → or ↓** is GO, **Page Up, ← or ↑** moves Next back, and **Esc** fades out.
 
 Per-cue settings: name, colour, volume (0 to 150%), trim (start and end points), fade in, fade out, loop, and play over other cues.
+
+## Sections and rearranging (Edit mode)
+
+**Sections** group cues under a heading, one per event or part of the programme. In Edit mode tap **+ New section** and name it. Each section starts on a new row under its heading, on the main iPad and on remotes. New cues go into the last section. Tap a heading in Edit mode to rename it, move it up or down, **Make GO start this section**, or remove it (its cues move up to the section above; nothing is deleted). GO runs straight through the sections in order.
+
+**Drag to rearrange.** In Edit mode, drag a cue to a new place. On the iPad, if the cues all fit on screen, just drag. If the grid scrolls (lots of cues), hold the cue for a moment, then drag. Drop it on the left or right half of another cue to go before or after it, or on a section heading (or an empty section's strip) to move it into that section. A plain tap still opens the cue. Rearranging only works in Edit mode, so a brush during a show can't move anything.
+
+**Nothing stops the show.** Whatever is playing keeps playing while you edit cues, add tracks (here or from a remote), connect a remote, rename or delete things. Deleting the cue that's playing lets it finish (or Stop all). Preview is turned off while another cue is playing, so the hall never hears it. Switching to another show still stops the audio. Leaving Cue Pad for another app can pause it, because iPadOS may pause web apps in the background, so stay in Cue Pad (or add tracks from a remote) during a show.
 
 ## Trim and Join (Edit mode)
 
@@ -110,4 +118,5 @@ Smoke test (needs Playwright and ffmpeg):
 node tests/smoke.mjs
 node tests/remote.mjs
 node tests/go.mjs
+node tests/sections.mjs
 ```

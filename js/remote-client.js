@@ -119,8 +119,23 @@ function showMessage(title, text, { full = true } = {}) {
   grid.append(card);
 }
 
-function layout(count) {
-  squareGrid($('#grid'), count, { minSide: window.innerWidth < 500 ? 92 : 110 });
+// Groups the snapshot's tiles under their section headings (same rules as the main iPad).
+function groupsOfSnap(sn) {
+  const secs = sn.sections || [];
+  const byId = new Map(secs.map((x) => [x.id, { section: x, tiles: [] }]));
+  const loose = { section: null, tiles: [] };
+  for (const t of sn.tiles) (byId.get(t.section) || loose).tiles.push(t);
+  const out = [];
+  if (loose.tiles.length || !secs.length) out.push(loose);
+  for (const x of secs) out.push(byId.get(x.id));
+  return out;
+}
+
+const HEAD_H = 34;
+let lastGroups = [];
+function layout() {
+  const heads = lastGroups.filter((g) => g.section).length;
+  squareGrid($('#grid'), lastGroups.map((g) => g.tiles.length), { minSide: window.innerWidth < 500 ? 92 : 110, fixedH: heads * HEAD_H, fixedRows: heads });
 }
 
 let renderedKey = '';
@@ -128,13 +143,23 @@ function render() {
   if (!snap) return;
   $('#showName').textContent = snap.showName || 'Show';
   const grid = $('#grid');
-  const key = JSON.stringify(snap.tiles.map((t) => [t.id, t.label, t.color]));
+  const key = JSON.stringify([snap.tiles.map((t) => [t.id, t.label, t.color, t.section]), snap.sections || []]);
   if (key !== renderedKey) {
     renderedKey = key;
     setPairingView(false);
     grid.className = 'grid';
     grid.innerHTML = '';
-    for (const t of snap.tiles) {
+    lastGroups = groupsOfSnap(snap);
+    for (const t of lastGroups.flatMap((g) => {
+      if (!g.section) return g.tiles;
+      const head = document.createElement('div');
+      head.className = 'sec-head';
+      head.innerHTML = '<span class="sec-name"></span><span class="sec-count"></span>';
+      head.firstChild.textContent = g.section.name;
+      head.lastChild.textContent = `${g.tiles.length} cue${g.tiles.length === 1 ? '' : 's'}`;
+      return [head, ...g.tiles];
+    })) {
+      if (t instanceof Element) { grid.append(t); continue; }
       const b = document.createElement('button');
       b.type = 'button';
       b.className = 'tile';
@@ -147,7 +172,7 @@ function render() {
       grid.append(b);
     }
     if (!snap.tiles.length) showMessage('No cues yet', 'Add cues on the main iPad and they will appear here.', { full: false });
-    layout(snap.tiles.length);
+    layout();
   }
   tick();
 }
@@ -501,5 +526,5 @@ function setupControls() {
     onFadeIn: () => sendCmd({ t: 'fadeIn' }),
     onFadeOut: () => sendCmd({ t: 'fadeAll' }),
   });
-  window.addEventListener('resize', () => snap && renderedKey && layout(snap.tiles.length));
+  window.addEventListener('resize', () => snap && renderedKey && layout());
 }
