@@ -91,7 +91,9 @@ When a show opens, each cue's audio is decoded once and its first 15 seconds is 
 
 ## If the audio interface drops out
 
-If a loose USB hub or cable makes the audio interface disconnect for a moment, iPadOS can leave the app's audio stuck. Cue Pad now watches for that: a full-screen "Audio output lost" message appears, and the next tap anywhere (or a pedal press) rebuilds the audio output without reloading. Any cue that was playing is paused where the sound stopped, so ▶ carries on from there, and the top bar says "Audio reconnected". If the sound ever stops without that message, use **Settings → Reset audio**.
+If a loose USB hub or cable makes the audio interface disconnect, iPadOS moves the sound to the built-in speakers, and back to the interface when it reconnects. Safari's audio often dies on that switch (WebKit bug 232640), so Cue Pad watches for it and restarts its audio within about a second, without reloading. A cue that was playing carries on from where it would be by now, so it stays in time with the stage, with a short gap at each switch. The top bar shows "Audio output changed".
+
+If the iPad won't let the audio restart on its own, the screen says so, and one tap anywhere (or a pedal press) brings the sound back, still in time. If the sound is ever silent without any message, use **Settings → Reset audio**.
 
 ## Backups
 

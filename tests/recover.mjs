@@ -69,81 +69,106 @@ const ids = await page.evaluate(() => window.cuepad.state.show.tiles.map((t) => 
 const tap = (id) => page.locator(`.tile[data-id="${id}"]`).dispatchEvent('pointerdown');
 const E = (fn, arg) => page.evaluate(fn, arg);
 
-// 1. The clock freezes while a cue plays (what iPadOS does when the USB interface drops).
+const pos = (id) => E((i) => window.cuepad.engine.position(i)?.pos ?? null, id);
+const playing = (id) => E((i) => window.cuepad.engine.isPlaying(i), id);
+const resets = () => E(() => window.cuepad.engine.resets);
+
+// 1. The clock freezes while a cue plays (what iPadOS does when the USB
+//    interface drops): the audio is rebuilt by itself and the cue carries on in time.
 await tap(ids[1]);
 await page.waitForTimeout(1500);
+const t0 = Date.now();
+const before = await pos(ids[1]);
 await E(() => {
   const c = window.cuepad.engine.ctx;
   const t = c.currentTime;
   window.__oldCtx = c;
   Object.defineProperty(c, 'currentTime', { get: () => t, configurable: true });
 });
-await page.waitForFunction(() => window.cuepad.engine.lost, null, { timeout: 4000 });
-check(true, 'watchdog notices the frozen audio clock');
-check(await page.isVisible('#startOverlay') && /Audio output lost/.test(await page.textContent('#startMsg')), 'lost-audio screen shown');
-check(await E(() => !window.cuepad.engine.running), 'engine reports not running');
-
-// The next tap rebuilds the context; the cue is kept, paused where it stopped.
-await page.locator('#startOverlay').dispatchEvent('pointerdown');
-await page.waitForFunction(() => window.cuepad.engine.ctx.state === 'running');
-check(await E(() => window.cuepad.engine.ctx !== window.__oldCtx && window.__oldCtx.state === 'closed'), 'old context closed, new one running');
-check(!(await page.isVisible('#startOverlay')), 'overlay gone after the tap');
-const p = await E((id) => window.cuepad.engine.position(id), ids[1]);
-check(p && p.paused && p.pos > 1 && p.pos < 2.5, `cue paused where the sound stopped (${p && p.pos.toFixed(2)}s)`);
-check(/Audio reconnected/.test(await page.textContent('#status')), `status says reconnected: ${await page.textContent('#status')}`);
+await page.waitForFunction(() => window.cuepad.engine.ctx !== window.__oldCtx, null, { timeout: 3000 });
+check(true, `frozen clock noticed and audio rebuilt by itself after ${Date.now() - t0} ms`);
+check(await E(() => window.__oldCtx.state === 'closed' && window.cuepad.engine.ctx.state === 'running'), 'old context closed, new one running');
+await page.waitForTimeout(1000);
+const after = await pos(ids[1]);
+const wall = (Date.now() - t0) / 1000;
+check(await playing(ids[1]) && Math.abs(after - (before + wall)) < 0.4, `cue still playing, in time (${before.toFixed(2)}s + ${wall.toFixed(2)}s wall -> ${after.toFixed(2)}s)`);
+check(!(await page.isVisible('#startOverlay')), 'no tap needed (no overlay)');
+check(/Audio output changed/.test(await page.textContent('#status')), `status: ${await page.textContent('#status')}`);
 check(await E(() => window.cuepad.state.show.tiles.every((t) => window.cuepad.engine.prepStatus(t.id) === 'ready')), 'preloaded cues still ready (no reload)');
-await page.locator('#pauseAll').dispatchEvent('pointerdown');
-await page.waitForTimeout(600);
-const p2 = await E((id) => window.cuepad.engine.position(id), ids[1]);
-check(await E((id) => window.cuepad.engine.isPlaying(id), ids[1]) && p2.pos > p.pos + 0.3, `Play carries on from there (${p2.pos.toFixed(2)}s)`);
-// The tail (past the 15 s head) still joins on the new context.
-await page.waitForFunction((id) => window.cuepad.engine.players.get(id)?.tailState === 'scheduled' || window.cuepad.engine.players.get(id)?.full, ids[1], { timeout: 10000 });
+await page.waitForFunction((id) => window.cuepad.engine.players.get(id)?.full, ids[1], { timeout: 10000 });
 check(true, 'full track decoded again on the new context');
-await E((id) => window.cuepad.seekTo(20), ids[1]);
+await E(() => window.cuepad.seekTo(20));
 await page.waitForTimeout(400);
-const p3 = await E((id) => window.cuepad.engine.position(id), ids[1]);
-check(p3.pos > 20 && p3.pos < 21, `seek past the head works after reset (${p3.pos.toFixed(2)}s)`);
+const p3 = await pos(ids[1]);
+check(p3 > 20 && p3 < 21, `seek past the 15 s head works after the rebuild (${p3.toFixed(2)}s)`);
 
-// 2. Context suspended by the system, then a tile tap: the same tap plays.
-await page.locator('#stopAll').dispatchEvent('pointerdown');
-await page.waitForTimeout(300);
+// 2. Context suspended/interrupted by the system while playing: same thing.
+let r = await resets();
 await E(() => window.cuepad.engine.ctx.suspend());
-await page.waitForFunction(() => window.cuepad.engine.lost, null, { timeout: 4000 });
-check(true, 'suspended context counts as lost');
-await E(() => { document.getElementById('startOverlay').hidden = true; });
-await tap(ids[2]);
-check(await E((id) => window.cuepad.engine.isPlaying(id), ids[2]), 'tile tap after loss plays straight away');
-await page.waitForTimeout(500);
-const q = await E((id) => window.cuepad.engine.position(id), ids[2]);
-check(q.pos > 0.2 && await E(() => window.cuepad.engine.ctx.state === 'running'), `and the clock runs (${q.pos.toFixed(2)}s)`);
-
-// 3. Device change: nothing playing -> next tap rebuilds; while playing -> left alone.
-const before = await E(() => window.cuepad.engine.resets);
-await E(() => navigator.mediaDevices.dispatchEvent(new Event('devicechange')));
-await tap(ids[0]);
-check(await E((b) => window.cuepad.engine.resets === b, before), 'device change while a cue plays does not interrupt it');
-await page.locator('#stopAll').dispatchEvent('pointerdown');
+await page.waitForFunction((n) => window.cuepad.engine.resets > n && window.cuepad.engine.ctx.state === 'running', r, { timeout: 3000 });
 await page.waitForTimeout(300);
-await tap(ids[0]);
-check(await E((b) => window.cuepad.engine.resets === b + 1, before) && await E((id) => window.cuepad.engine.isPlaying(id), ids[0]), 'device change then tap with nothing playing rebuilds and plays');
+check(await playing(ids[1]) && !(await page.isVisible('#startOverlay')), 'suspended context rebuilt by itself, cue still playing');
 
-// 4. Settings > Reset audio.
-await page.locator('#stopAll').dispatchEvent('pointerdown');
+// 3. A paused cue stays paused through a rebuild.
+await page.locator('#pauseAll').dispatchEvent('pointerdown');
+const pp = await pos(ids[1]);
+r = await resets();
+await E(() => navigator.mediaDevices.dispatchEvent(new Event('devicechange')));
+await page.waitForFunction((n) => window.cuepad.engine.resets > n, r, { timeout: 2000 });
+check(true, 'device change rebuilds the output');
+await page.waitForTimeout(300);
+check(await E((i) => window.cuepad.engine.isPaused(i), ids[1]) && Math.abs((await pos(ids[1])) - pp) < 0.01, 'paused cue stays paused at the same place');
+await page.locator('#pauseAll').dispatchEvent('pointerdown');
+await page.waitForTimeout(400);
+check(await playing(ids[1]) && (await pos(ids[1])) > pp + 0.2, 'and resumes from there');
+
+// 4. iPadOS refuses to start the new context without a tap: screen asks for
+//    one; the tap brings the sound back, still in time.
+await E(() => {
+  const Orig = window.AudioContext;
+  window.__block = true;
+  window.AudioContext = class extends Orig {
+    get state() { return window.__block ? 'suspended' : super.state; }
+    get currentTime() { return window.__block ? 0 : super.currentTime; }
+    resume() { return window.__block ? new Promise(() => {}) : super.resume(); }
+  };
+  const c = window.cuepad.engine.ctx;
+  const t = c.currentTime;
+  Object.defineProperty(c, 'currentTime', { get: () => t, configurable: true });
+});
+const t1 = Date.now();
+const b1 = await pos(ids[1]);
+await page.waitForFunction(() => window.cuepad.engine.lost, null, { timeout: 5000 });
+check(await page.isVisible('#startOverlay') && /Tap anywhere to bring the sound back/.test(await page.textContent('#startMsg')), 'blocked restart: screen asks for a tap');
+await page.waitForTimeout(1000);
+await E(() => { window.__block = false; });
+await page.locator('#startOverlay').dispatchEvent('pointerdown');
+await page.waitForFunction(() => window.cuepad.engine.ctx.state === 'running' && !window.cuepad.engine.lost);
+await page.waitForTimeout(300);
+const a1 = await pos(ids[1]);
+const w1 = (Date.now() - t1) / 1000;
+check(await playing(ids[1]) && !(await page.isVisible('#startOverlay')), 'tap brings the sound back');
+check(Math.abs(a1 - (b1 + w1)) < 0.5, `still in time (${b1.toFixed(2)}s + ${w1.toFixed(2)}s -> ${a1.toFixed(2)}s)`);
+
+// 5. Settings > Reset audio keeps the cue going.
 await page.click('#settingsBtn');
 check(await page.isVisible('#resetAudioBtn'), 'Reset audio button in Settings');
-const r0 = await E(() => window.cuepad.engine.resets);
+r = await resets();
 await page.click('#resetAudioBtn');
 await page.waitForFunction(() => window.cuepad.engine.ctx.state === 'running');
-check(await E((r) => window.cuepad.engine.resets === r + 1, r0), 'Reset audio rebuilds the output');
-await tap(ids[0]);
-check(await E((id) => window.cuepad.engine.isPlaying(id), ids[0]), 'plays after manual reset');
+await page.waitForTimeout(200);
+check((await resets()) === r + 1 && await playing(ids[1]), 'Reset audio rebuilds the output, cue keeps playing');
 
-// 5. No false alarm during normal playback.
+// 6. A cue that would have finished during the gap ends cleanly; new taps work.
 await page.locator('#stopAll').dispatchEvent('pointerdown');
-const r1 = await E(() => window.cuepad.engine.resets);
-await tap(ids[1]);
+await page.waitForTimeout(300);
+await tap(ids[0]);
+check(await playing(ids[0]), 'tile plays after all that');
+
+// 7. No false alarm during normal playback.
+r = await resets();
 await page.waitForTimeout(3000);
-check(await E((r) => !window.cuepad.engine.lost && window.cuepad.engine.resets === r, r1), 'no loss detected during 3 s of normal playback');
+check((await resets()) === r && !(await E(() => window.cuepad.engine.lost)), 'no rebuild during 3 s of normal playback');
 
 check(errors.length === 0, `no page errors ${JSON.stringify(errors)}`);
 await browser.close();

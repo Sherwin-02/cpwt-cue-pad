@@ -572,16 +572,16 @@ function triggerTile(id) {
 
 // ---------------------------------------------------------------- overlay / audio unlock
 
-const LOST_MSG = 'Audio output lost. Check the audio interface cable, then tap anywhere to reconnect.';
+const LOST_MSG = 'The iPad stopped the audio when the output changed. Tap anywhere to bring the sound back.';
 
 function showOverlay(msg) {
   $('#startMsg').textContent = msg;
   $('#startOverlay').hidden = false;
 }
 
-// Called first on every tap and key press: if the audio output was lost (or
-// a device came or went), rebuild it right away, inside the gesture, so the
-// tap that follows plays normally.
+// Called first on every tap and key press: if the audio output was lost and
+// couldn't be restarted automatically, rebuild it inside this gesture, so
+// the sound comes back and the tap itself works normally.
 function recoverAudio() {
   if (!state.started) return;
   if (engine.recoverOnGesture() && $('#startMsg').textContent === LOST_MSG) $('#startOverlay').hidden = true;
@@ -595,9 +595,9 @@ export function resetAudio() {
   return done;
 }
 
-function onAudioReset({ paused }) {
-  const names = paused.map((p) => { const t = tileById(p.tileId); return t ? `“${t.label}” paused at ${fmtTime(p.pos)}` : null; }).filter(Boolean);
-  state.audioMsg = names.length ? `Audio reconnected · ${names.join(', ')} · press ▶ to carry on` : 'Audio reconnected';
+function onAudioReset({ reason }) {
+  if (reason === 'manual') state.audioMsg = 'Audio reset';
+  else state.audioMsg = `Audio output changed · sound restarted ${new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' })}`;
   clearTimeout(onAudioReset.timer);
   onAudioReset.timer = setTimeout(() => { state.audioMsg = null; renderStatus(); }, 12000);
   renderStatus();
@@ -987,7 +987,7 @@ function openSettingsSheet() {
         class: 'btn', type: 'button', id: 'resetAudioBtn',
         onclick: async () => { sheet().close(); await resetAudio(); },
       }, 'Reset audio')),
-      `If the sound stops after the audio interface or USB hub was bumped, tap Reset audio. Anything playing is paused where it stopped. ${audioInfo()}`),
+      `Cue Pad restarts the audio by itself when the audio interface or USB hub drops out or comes back. If the sound is ever silent anyway, tap Reset audio: anything playing carries on. ${audioInfo()}`),
     el('div', { class: 'divider' }),
     el('div', { class: 'muted' }, `Cue Pad ${APP_VERSION}`));
   openSheet('Settings', body);
