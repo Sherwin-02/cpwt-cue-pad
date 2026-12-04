@@ -478,6 +478,11 @@ body.remote-pairing .transport { display: none; }
 .btn.ctl.stop { min-width: 80px; background: var(--danger); color: var(--white); border: none; box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.25) inset; margin-left: auto; }
 .btn.tp-fade { padding: 8px 12px; min-width: 96px; height: 62px; background: transparent; color: var(--apricot); border: 2px solid rgba(242, 183, 142, 0.6); border-radius: 14px; }
 .btn.tp-fade[aria-pressed="true"] { background: var(--apricot); color: var(--wine); border-color: var(--apricot); }
+/* In pressed with nothing playing: the next tile tapped fades in */
+#fadeInBtn.armed { background: var(--apricot); color: var(--wine); box-shadow: 0 0 0 3px var(--cream); animation: armPulse 1.2s ease-in-out infinite; }
+.transport.armed .tp-name { color: var(--apricot); opacity: 1; font-weight: 800; }
+@keyframes armPulse { 50% { box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.15); } }
+@media (prefers-reduced-motion: reduce) { #fadeInBtn.armed { animation: none; } }
 
 /* Phones: Next on top, then GO and the play controls, then the fades */
 @media (max-width: 700px) {
@@ -524,3 +529,30 @@ body.remote-pairing #remoteAddBtn { display: none; }
 .pair-paste { width: 100%; margin-top: 8px; padding: 8px 10px; border-radius: 10px; border: 1px solid rgba(242, 183, 142, 0.5); background: var(--wine-deep); color: var(--cream); font: 12px/1.35 ui-monospace, Menlo, Consolas, monospace; word-break: break-all; -webkit-user-select: text; user-select: text; resize: vertical; }
 .pair-send { margin-top: 14px; }
 .scan-video.rear { transform: none; }
+/* Trim and Join */
+.trim-summary { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.trim-summary > span { flex: 1; min-width: 160px; font-variant-numeric: tabular-nums; }
+.wave-wrap { position: relative; margin: 12px 0 8px; }
+.wave {
+  display: block; width: 100%; height: 150px;
+  border-radius: 12px; background: var(--wine-deep);
+  border: 1px solid rgba(194, 154, 69, 0.45);
+  touch-action: none; cursor: ew-resize;
+  --wave-in: var(--apricot); --wave-out: rgba(248, 239, 221, 0.28); --wave-handle: var(--ok);
+}
+.wave-loading { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--apricot); }
+.zoom-row .btn { min-width: 100px; padding: 8px 10px; font-size: 14px; }
+.trim-row { display: flex; align-items: center; gap: 6px; margin-top: 10px; }
+.trim-label { width: 48px; font-weight: 700; color: var(--apricot); }
+.trim-val { flex: 1; text-align: center; font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.btn.nudge { padding: 10px 8px; min-width: 52px; font-size: 15px; font-variant-numeric: tabular-nums; }
+.trim-len { margin-top: 8px; text-align: center; }
+.join-parts { list-style: none; margin: 0; padding: 0; }
+.join-parts li { display: flex; align-items: center; gap: 6px; padding: 6px 0; border-bottom: 1px solid rgba(194, 154, 69, 0.25); }
+.join-name { flex: 1; min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
+.join-name small { display: block; font-weight: 400; opacity: 0.8; }
+.join-add { display: flex; flex-wrap: wrap; gap: 6px; max-height: 180px; overflow-y: auto; }
+.btn.join-pick { padding: 8px 12px; font-size: 14px; }
+.join-status { margin-top: 10px; }
+select.text-input { appearance: auto; }
+.field[hidden] { display: none; }
