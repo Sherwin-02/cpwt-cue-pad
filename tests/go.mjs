@@ -123,9 +123,9 @@ check(await nextIdx() === 1, 'cue editor can make a cue the next one');
 
 // Deleting the next cue moves next to the cue that followed it.
 await page.click('#editBtn');
-page.once('dialog', (d) => d.accept());
 await page.locator(`.tile[data-id="${ids[1]}"]`).click();
 await page.getByRole('button', { name: 'Delete cue' }).click();
+await page.click('dialog.ask button[value="ok"]');
 await page.waitForFunction(() => window.cuepad.state.show.tiles.length === 2);
 await page.click('#editBtn');
 check(await nextText() === '2. Drama BGM', `deleting the next cue points GO at the following cue (${await nextText()})`);

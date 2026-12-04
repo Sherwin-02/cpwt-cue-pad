@@ -9,18 +9,24 @@ import { ICONS } from './icons.js';
 // width and lets the grid scroll. When several column counts give the same
 // size (tiles capped at maxSide), it takes the most columns, so tiles run
 // left to right across the screen before wrapping. Returns { fits, side, cols }.
-export function squareGrid(grid, count, { minSide = 96, maxSide = 200 } = {}) {
+// `count` is a number, or an array of group sizes when the grid has section
+// headings: each group starts on a new row. `fixedH` / `fixedRows` are the
+// total height and number of the full-width rows between them (headings).
+export function squareGrid(grid, count, { minSide = 96, maxSide = 200, fixedH = 0, fixedRows = 0 } = {}) {
+  const groups = Array.isArray(count) ? count : [count];
+  const total = groups.reduce((a, b) => a + b, 0);
   const rect = grid.getBoundingClientRect();
   // Read the real padding and gap, which are smaller on phones.
   const cs = getComputedStyle(grid);
   const px = (v) => parseFloat(v) || 0;
   const GAP = px(cs.rowGap) || 10;
   const w = rect.width - px(cs.paddingLeft) - px(cs.paddingRight);
-  const h = rect.height - px(cs.paddingTop) - px(cs.paddingBottom);
+  const h = rect.height - px(cs.paddingTop) - px(cs.paddingBottom) - fixedH - GAP * fixedRows;
+  const maxCols = Math.max(...groups, 1);
   let best = null;
-  if (count > 0 && w > 0 && h > 0) {
-    for (let cols = 1; cols <= Math.min(14, count); cols++) {
-      const rows = Math.ceil(count / cols);
+  if (total > 0 && w > 0 && h > 0) {
+    for (let cols = 1; cols <= Math.min(14, maxCols); cols++) {
+      const rows = groups.reduce((a, n) => a + Math.ceil(n / cols), 0);
       const side = Math.floor(Math.min((w - GAP * (cols - 1)) / cols, (h - GAP * (rows - 1)) / rows, maxSide));
       if (side < minSide) continue;
       if (!best || side >= best.side) best = { cols, side, fits: true };
@@ -29,7 +35,7 @@ export function squareGrid(grid, count, { minSide = 96, maxSide = 200 } = {}) {
   if (!best) {
     const cols = Math.max(1, Math.floor((w + GAP) / (minSide + GAP)));
     const side = Math.min(maxSide, (w - GAP * (cols - 1)) / cols);
-    best = { cols, side: Math.max(60, side), fits: count === 0 };
+    best = { cols, side: Math.max(60, side), fits: total === 0 };
   }
   const side = Math.floor(best.side);
   grid.style.setProperty('--cols', best.cols);
