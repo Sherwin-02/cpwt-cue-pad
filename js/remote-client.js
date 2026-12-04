@@ -578,6 +578,7 @@ export async function startRemote() {
   $('#startOverlay').hidden = true;
   $('#editBtn').hidden = true;
   $('#settingsBtn').hidden = true;
+  $('#eqBtn').hidden = true;
   $('#remoteBtn').hidden = true;
   $('#showBtn').disabled = true;
   $('#showBtn').addEventListener('click', openShowsSheet);

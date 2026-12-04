@@ -1,7 +1,7 @@
 // Offline support: the whole app is cached on first visit and served from the
 // cache from then on, so Cue Pad works with no internet. Bump VERSION whenever
 // app files change so devices pick up the update.
-const VERSION = 'cuepad-v1.14.0';
+const VERSION = 'cuepad-v1.16.0';
 const FILES = [
   './',
   './index.html',
@@ -22,6 +22,7 @@ const FILES = [
   './js/sections.js',
   './assets/logo.svg',
   './js/engine.js',
+  './js/eq.js',
   './js/db.js',
   './js/backup.js',
   './js/editor.js',
