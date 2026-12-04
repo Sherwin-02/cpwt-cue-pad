@@ -5,10 +5,12 @@ import { setupRemoteHost, openPairingSheet, remoteCount, disconnectAll, pairedCo
 import { createVolumeRail, toGain } from './volume.js';
 import { createTransport } from './transport.js';
 import { createReceiver } from './upload.js';
+import { ask, tell } from './ask.js';
+import { sectionsOf, normalize, groupsOf, lastSectionId, moveTileTo } from './sections.js';
 import { renderPauseBtn, setupOrientationGuard, squareGrid } from './layout.js';
 import { createEditors, fmtPrecise } from './editor.js';
 
-export const APP_VERSION = '1.11.0';
+export const APP_VERSION = '1.13.0';
 
 const COLORS = [
   { key: 'none', name: 'None' },
@@ -66,6 +68,7 @@ const state = {
   fits: false,
   bannerMsg: null,
   nextId: null,
+  collapsed: new Set(), // section ids hidden on this device
   fadeMode: false,
   fadeTime: 5, // seconds, for the Fade in / Fade out buttons
   fadeArmed: false, // In was pressed with nothing playing: the next cue started fades in
@@ -81,6 +84,7 @@ function tileById(id) {
 }
 
 async function saveShow() {
+  normalize(state.show);
   state.show.updatedAt = Date.now();
   await db.put('shows', state.show);
 }
@@ -308,8 +312,10 @@ function focusInfo() {
   if (!id || !state.show) return null;
   const i = state.show.tiles.findIndex((t) => t.id === id);
   const p = engine.position(id);
-  if (i < 0 || !p) return null;
-  return { id, n: i + 1, label: state.show.tiles[i].label, pos: p.pos, dur: p.duration, paused: !!p.paused, loop: !!p.loop };
+  if (!p) return null;
+  // A cue deleted (or joined away) while playing keeps playing until it ends.
+  const tile = i >= 0 ? state.show.tiles[i] : engine.players.get(id)?.tile;
+  return { id, n: i >= 0 ? i + 1 : null, label: tile ? tile.label : '', pos: p.pos, dur: p.duration, paused: !!p.paused, loop: !!p.loop };
 }
 
 export function seekBy(delta) {
@@ -342,6 +348,7 @@ export function snapshot() {
     ...transportOpts(),
     focus: focusInfo(),
     showName: show ? show.name : '',
+    sections: show ? sectionsOf(show).map((x) => ({ id: x.id, name: x.name })) : [],
     showId: show ? show.id : null,
     shows: state.shows
       .map((s) => ({ id: s.id, name: s.name, cues: s.tiles.length }))
@@ -356,6 +363,7 @@ export function snapshot() {
         stopping: !!(p && p.stopping),
         pos: p ? p.pos : null, dur: p ? p.duration : (engine.preps.get(t.id)?.playDuration ?? null),
         loop: !!t.loop,
+        section: t.section ?? null,
       };
     }) : [],
     next: nextInfo(),
@@ -372,10 +380,24 @@ function flash(tileId) {
 
 // ---------------------------------------------------------------- rendering
 
+const HEAD_H = 34; // section heading height (matches .sec-head in CSS)
+const EMPTY_H = 52; // "drag cues here" strip for an empty section in Edit mode
+
 function layoutGrid() {
   const grid = $('#grid');
-  const count = (state.show ? state.show.tiles.length : 0) + (state.editing ? 1 : 0);
-  const res = squareGrid(grid, count, { minSide: window.innerWidth < 700 ? 100 : 96 });
+  const groups = state.show ? groupsOf(state.show) : [];
+  const sizes = groups.map((g) => (isCollapsed(g.section) ? 0 : g.tiles.length));
+  if (state.editing) {
+    if (!sizes.length) sizes.push(0);
+    sizes[sizes.length - 1] += 2; // + Add tracks, + Section
+  }
+  let fixedH = 0;
+  let fixedRows = 0;
+  for (const g of groups) {
+    if (g.section) { fixedH += HEAD_H; fixedRows++; }
+    if (g.section && state.editing && !g.tiles.length && !isCollapsed(g.section)) { fixedH += EMPTY_H; fixedRows++; }
+  }
+  const res = squareGrid(grid, sizes.length ? sizes : 0, { minSide: window.innerWidth < 700 ? 100 : 96, fixedH, fixedRows });
   state.fits = res.fits;
   grid.classList.toggle('fits', state.fits && !state.editing);
 }
@@ -439,14 +461,49 @@ function tileNode(tile, index) {
   return node;
 }
 
+// Collapsed sections (▸) hide their cues on this device; remembered per show.
+const isCollapsed = (section) => !!section && state.collapsed.has(section.id);
+
+async function loadCollapsed() {
+  const ids = state.show ? await db.getMeta(`collapsed:${state.show.id}`, []) : [];
+  state.collapsed = new Set(Array.isArray(ids) ? ids : []);
+}
+
+function toggleSection(id) {
+  if (state.collapsed.has(id)) state.collapsed.delete(id); else state.collapsed.add(id);
+  db.setMeta(`collapsed:${state.show.id}`, [...state.collapsed]).catch(() => {});
+  renderGrid();
+}
+
+function sectionHead(section, count) {
+  const shut = isCollapsed(section);
+  return el('button', {
+    class: `sec-head${shut ? ' collapsed' : ''}`, type: 'button',
+    dataset: { section: section.id },
+    'aria-expanded': String(!shut),
+  },
+  el('span', { class: 'sec-toggle', 'aria-label': shut ? 'Show this section' : 'Hide this section' }, shut ? '▸' : '▾'),
+  el('span', { class: 'sec-name' }, section.name),
+  el('span', { class: 'sec-badge' }, ''),
+  el('span', { class: 'sec-count' }, `${count} cue${count === 1 ? '' : 's'}${state.editing ? ' · ✎ Edit' : ''}`));
+}
+
 function renderGrid() {
   const grid = $('#grid');
   grid.classList.toggle('editing', state.editing);
   grid.textContent = '';
   const tiles = state.show ? state.show.tiles : [];
-  tiles.forEach((t, i) => grid.append(tileNode(t, i)));
+  for (const g of state.show ? groupsOf(state.show) : []) {
+    if (g.section) grid.append(sectionHead(g.section, g.tiles.length));
+    if (isCollapsed(g.section)) continue;
+    for (const { tile, index } of g.tiles) grid.append(tileNode(tile, index));
+    if (g.section && state.editing && !g.tiles.length) {
+      grid.append(el('div', { class: 'sec-empty', dataset: { section: g.section.id } }, 'Empty section. Drag cues here.'));
+    }
+  }
   if (state.editing) {
     grid.append(el('button', { class: 'tile add', type: 'button', id: 'addTile' }, '+ Add tracks'));
+    grid.append(el('button', { class: 'tile add', type: 'button', id: 'addSection' }, '+ New section'));
   } else if (!tiles.length) {
     grid.append(el('div', { class: 'empty' },
       el('div', {}, 'This show has no cues yet.'),
@@ -495,6 +552,17 @@ function updateTiles() {
     if (info.textContent !== text) info.textContent = text;
   }
   renderPauseBtn($('#pauseAll'), pauseState());
+  // A hidden section still says when one of its cues is playing or is next.
+  if (state.collapsed.size) {
+    const nextId = nextInfo().id;
+    for (const head of document.querySelectorAll('#grid .sec-head.collapsed')) {
+      const sec = head.dataset.section;
+      const inSec = tiles.filter((t) => t.section === sec);
+      const text = inSec.some((t) => engine.players.has(t.id)) ? '● Playing' : inSec.some((t) => t.id === nextId) ? 'Next' : '';
+      const badge = head.querySelector('.sec-badge');
+      if (badge.textContent !== text) { badge.textContent = text; badge.classList.toggle('on', !!text); }
+    }
+  }
   if (transport) transport.update(focusInfo(), transportOpts());
   const now = $('#now');
   if (!nowParts.length) {
@@ -532,35 +600,203 @@ function renderAll() {
 function setupGridInput() {
   const grid = $('#grid');
   let down = null;
+  let drag = null;
   grid.addEventListener('pointerdown', (e) => {
-    const tileEl = e.target.closest('.tile');
+    if (drag) return;
+    const tileEl = e.target.closest('.tile, .sec-head, .sec-empty');
     if (!tileEl) return;
     tileEl.classList.add('pressed');
-    if (!state.editing && tileEl.dataset.id && state.fits) {
+    if (!state.editing && tileEl.classList.contains('tile') && tileEl.dataset.id && state.fits) {
       // Grid doesn't scroll: fire on touch down for zero delay.
       e.preventDefault();
       triggerTile(tileEl.dataset.id);
       down = { el: tileEl, fired: true };
     } else {
-      down = { el: tileEl, x: e.clientX, y: e.clientY, fired: false };
+      down = { el: tileEl, x: e.clientX, y: e.clientY, fired: false, id: e.pointerId, touch: e.pointerType !== 'mouse', at: performance.now() };
+      // Edit mode: hold a cue (or drag it with a mouse) to move it.
+      if (state.editing && tileEl.classList.contains('tile') && tileEl.dataset.id) {
+        const fits = grid.scrollHeight <= grid.clientHeight + 2;
+        if (!down.touch || fits) down.dragOnMove = true;
+        else down.holdTimer = setTimeout(() => { if (down && down.el === tileEl) startDrag(e.clientX, e.clientY); }, 280);
+      }
     }
   });
+  window.addEventListener('pointermove', (e) => {
+    if (drag) { e.preventDefault(); moveDrag(e.clientX, e.clientY); return; }
+    if (!down || down.fired || e.pointerId !== down.id) return;
+    const moved = Math.hypot(e.clientX - down.x, e.clientY - down.y);
+    if (down.dragOnMove && moved > 8) startDrag(e.clientX, e.clientY);
+    else if (moved > 10 && down.holdTimer) { clearTimeout(down.holdTimer); down.holdTimer = null; }
+  }, { passive: false });
+  // Once a drag starts, the finger moves the cue, not the page.
+  grid.addEventListener('touchmove', (e) => { if (drag || (down && down.dragOnMove)) e.preventDefault(); }, { passive: false });
+
   const release = (e, cancel) => {
+    if (drag) { endDrag(cancel); return; }
     if (!down) return;
+    clearTimeout(down.holdTimer);
     down.el.classList.remove('pressed');
     if (!cancel && !down.fired) {
       const moved = Math.hypot(e.clientX - down.x, e.clientY - down.y);
       if (moved < 12) {
-        if (down.el.id === 'addTile') $('#filePicker').click();
-        else if (state.editing) openTileEditor(down.el.dataset.id);
-        else triggerTile(down.el.dataset.id);
+        const n = down.el;
+        if (n.id === 'addTile') $('#filePicker').click();
+        else if (n.id === 'addSection') addSection();
+        else if (n.classList.contains('sec-head')) {
+          // The arrow always shows / hides; in Edit mode the rest of the heading edits it.
+          if (state.editing && !e.target.closest('.sec-toggle')) openSectionEditor(n.dataset.section);
+          else toggleSection(n.dataset.section);
+        }
+        else if (n.classList.contains('sec-empty')) {}
+        else if (state.editing) openTileEditor(n.dataset.id);
+        else triggerTile(n.dataset.id);
       }
     }
     down = null;
   };
-  grid.addEventListener('pointerup', (e) => release(e, false));
-  grid.addEventListener('pointercancel', (e) => release(e, true));
+  window.addEventListener('pointerup', (e) => release(e, false));
+  window.addEventListener('pointercancel', (e) => { if (!drag) release(e, true); });
   grid.addEventListener('contextmenu', (e) => e.preventDefault());
+
+  // ---- drag to rearrange (Edit mode)
+  function startDrag(x, y) {
+    const src = down && down.el;
+    if (!src || !state.editing) return;
+    clearTimeout(down.holdTimer);
+    src.classList.remove('pressed');
+    const r = src.getBoundingClientRect();
+    const ghost = src.cloneNode(true);
+    ghost.classList.add('drag-ghost');
+    ghost.style.width = `${r.width}px`;
+    ghost.style.height = `${r.height}px`;
+    document.body.append(ghost);
+    src.classList.add('drag-source');
+    drag = { id: src.dataset.id, src, ghost, dx: x - r.left, dy: y - r.top, target: null, scroll: 0, x, y };
+    down = null;
+    document.body.classList.add('dragging');
+    moveDrag(x, y);
+    autoScroll();
+  }
+
+  function clearMarks() {
+    grid.querySelectorAll('.drop-before, .drop-after, .drop-into').forEach((n) => n.classList.remove('drop-before', 'drop-after', 'drop-into'));
+  }
+
+  function moveDrag(x, y) {
+    drag.x = x; drag.y = y;
+    drag.ghost.style.transform = `translate(${x - drag.dx}px, ${y - drag.dy}px)`;
+    const gr = grid.getBoundingClientRect();
+    drag.scroll = y < gr.top + 40 ? -1 : y > gr.bottom - 40 ? 1 : 0;
+    const hit = document.elementFromPoint(x, y);
+    const node = hit && hit.closest && hit.closest('#grid .tile[data-id], #grid .sec-head, #grid .sec-empty');
+    clearMarks();
+    drag.target = null;
+    if (!node) return;
+    if (node.classList.contains('tile')) {
+      if (node.dataset.id === drag.id) return;
+      const r = node.getBoundingClientRect();
+      const after = x > r.left + r.width / 2;
+      node.classList.add(after ? 'drop-after' : 'drop-before');
+      drag.target = { tileId: node.dataset.id, after };
+    } else {
+      node.classList.add('drop-into');
+      drag.target = { sectionId: node.dataset.section, start: node.classList.contains('sec-head') };
+    }
+  }
+
+  function autoScroll() {
+    if (!drag) return;
+    if (drag.scroll) { grid.scrollTop += drag.scroll * 12; moveDrag(drag.x, drag.y); }
+    requestAnimationFrame(autoScroll);
+  }
+
+  async function endDrag(cancel) {
+    const d = drag;
+    drag = null;
+    d.ghost.remove();
+    d.src.classList.remove('drag-source');
+    document.body.classList.remove('dragging');
+    clearMarks();
+    if (cancel || !d.target || !state.show) return;
+    const tiles = state.show.tiles;
+    let changed = false;
+    if (d.target.tileId) {
+      const i = tiles.findIndex((t) => t.id === d.target.tileId);
+      let beforeId = null;
+      let sectionId = tiles[i].section;
+      if (!d.target.after) beforeId = d.target.tileId;
+      else {
+        const next = tiles[i + 1];
+        if (next && next.id === d.id) return; // already right after it
+        if (next && (next.section ?? null) === (tiles[i].section ?? null)) beforeId = next.id;
+      }
+      changed = moveTileTo(state.show, d.id, { beforeId, sectionId });
+    } else {
+      const sec = d.target.sectionId;
+      const first = d.target.start ? tiles.find((t) => t.section === sec && t.id !== d.id) : null;
+      changed = moveTileTo(state.show, d.id, first ? { beforeId: first.id } : { sectionId: sec });
+    }
+    if (!changed) return;
+    await saveShow();
+    renderGrid();
+    notify();
+  }
+}
+
+// ---------------------------------------------------------------- sections
+
+async function addSection() {
+  const name = await ask({ title: 'New section', message: 'For example an event or a part of the programme. New cues go into the last section; drag cues to move them.', input: `Section ${sectionsOf(state.show).length + 1}`, ok: 'Add section' });
+  if (!name) return;
+  sectionsOf(state.show).push({ id: uid(), name });
+  await saveShow();
+  renderGrid();
+  notify();
+}
+
+function openSectionEditor(sectionId) {
+  const sections = sectionsOf(state.show);
+  const idx = sections.findIndex((s) => s.id === sectionId);
+  if (idx < 0) return;
+  const sec = sections[idx];
+  const cues = state.show.tiles.filter((t) => t.section === sec.id);
+  const commit = async () => { await saveShow(); renderGrid(); notify(); };
+  const swap = async (d) => {
+    const j = idx + d;
+    if (j < 0 || j >= sections.length) return;
+    [sections[idx], sections[j]] = [sections[j], sections[idx]];
+    await commit();
+    openSectionEditor(sec.id);
+  };
+  const body = el('div', {},
+    field('Name', el('input', {
+      class: 'text-input', type: 'text', value: sec.name, maxlength: '60',
+      onchange: (e) => { sec.name = e.target.value.trim() || sec.name; commit(); },
+    })),
+    el('div', { class: 'muted' }, `${cues.length} cue${cues.length === 1 ? '' : 's'}. Drag cues onto this heading to add them.`),
+    el('div', { class: 'btn-row' },
+      el('button', {
+        class: 'btn', type: 'button', disabled: !cues.length,
+        onclick: () => { setNextIndex(state.show.tiles.indexOf(cues[0])); sheet().close(); },
+      }, 'Make GO start this section')),
+    el('div', { class: 'btn-row' },
+      el('button', { class: 'btn', type: 'button', disabled: idx === 0, onclick: () => swap(-1) }, '▲ Move section up'),
+      el('button', { class: 'btn', type: 'button', disabled: idx === sections.length - 1, onclick: () => swap(1) }, 'Move section down ▼')),
+    el('div', { class: 'divider' }),
+    el('div', { class: 'btn-row' },
+      el('button', {
+        class: 'btn danger', type: 'button',
+        onclick: async () => {
+          const prev = sections[idx - 1];
+          const where = prev ? `"${prev.name}"` : 'the top, without a section';
+          if (!(await ask({ title: 'Remove section?', message: `Remove the "${sec.name}" heading? Its ${cues.length} cue${cues.length === 1 ? '' : 's'} move to ${where}. No cues are deleted.`, ok: 'Remove heading', danger: true }))) return;
+          for (const t of cues) { if (prev) t.section = prev.id; else delete t.section; }
+          state.show.sections = sections.filter((s) => s !== sec);
+          sheet().close();
+          await commit();
+        },
+      }, 'Remove section')));
+  openSheet('Section', body);
 }
 
 function triggerTile(id) {
@@ -665,8 +901,15 @@ function openTileEditor(tileId) {
   });
 
   const previewBtn = el('button', { class: 'btn', type: 'button' }, engine.isPlaying(tile.id) ? 'Stop preview' : 'Preview');
+  const previewNote = el('div', { class: 'muted' }, '');
   previewBtn.addEventListener('click', async () => {
     if (!engine.running) await start();
+    // Previewing would cut off (or play over) the cue the audience is hearing.
+    if (!engine.players.has(tile.id) && engine.players.size) {
+      previewNote.textContent = 'Preview is off while another cue is playing, so the show isn\'t interrupted.';
+      return;
+    }
+    previewNote.textContent = '';
     toggle(tile.id);
     kick();
     setTimeout(() => { previewBtn.textContent = engine.isPlaying(tile.id) ? 'Stop preview' : 'Preview'; }, 50);
@@ -693,6 +936,7 @@ function openTileEditor(tileId) {
     el('div', { class: 'btn-row' },
       previewBtn,
       el('button', { class: 'btn', type: 'button', onclick: () => $('#replacePicker').click() }, 'Replace audio')),
+    previewNote,
     el('div', { class: 'btn-row' },
       el('button', { class: 'btn', type: 'button', disabled: state.show.tiles.length < 2, onclick: () => openJoinSheet(tile.id) }, '⧉ Join with other cues…')),
     el('div', { class: 'btn-row' },
@@ -708,8 +952,7 @@ function openTileEditor(tileId) {
       el('button', {
         class: 'btn danger', type: 'button',
         onclick: async () => {
-          if (!confirm(`Delete cue "${tile.label}"? The audio stays on the iPad for other shows.`)) return;
-          engine.stop(tile.id, 0);
+          if (!(await ask({ title: 'Delete cue?', message: `Delete "${tile.label}"? The audio stays on the iPad for other shows.${engine.players.has(tile.id) ? ' It keeps playing until it ends or you stop it.' : ''}`, ok: 'Delete', danger: true }))) return;
           const wasNext = nextIndex() === idx;
           state.show.tiles = state.show.tiles.filter((t) => t.id !== tile.id);
           if (wasNext) { state.nextId = null; setNextIndex(idx); }
@@ -750,13 +993,13 @@ const editors = createEditors({
     state.tracks.set(id, info);
     const tile = newTile(id, label);
     tile.color = parts[0].color || 'none';
+    if (parts[0].section) tile.section = parts[0].section;
     const tiles = state.show.tiles;
     const firstIdx = Math.min(...parts.map((t) => tiles.indexOf(t)));
     const nextWas = state.nextId;
     tiles.splice(firstIdx + 1, 0, tile);
     if (removeOriginals) {
       const gone = new Set(parts.map((t) => t.id));
-      for (const t of parts) engine.stop(t.id, 0);
       state.show.tiles = tiles.filter((t) => !gone.has(t.id));
       if (gone.has(nextWas)) { state.nextId = tile.id; db.setMeta(`next:${state.show.id}`, tile.id).catch(() => {}); }
     }
@@ -782,7 +1025,12 @@ async function moveTile(id, delta) {
   const i = tiles.findIndex((t) => t.id === id);
   const j = i + delta;
   if (i < 0 || j < 0 || j >= tiles.length) return;
-  [tiles[i], tiles[j]] = [tiles[j], tiles[i]];
+  if ((tiles[j].section ?? null) !== (tiles[i].section ?? null)) {
+    // Next to a section heading: step over it into the neighbouring section.
+    if (tiles[j].section == null) delete tiles[i].section; else tiles[i].section = tiles[j].section;
+  } else {
+    [tiles[i], tiles[j]] = [tiles[j], tiles[i]];
+  }
   await saveShow();
   renderGrid();
   notify();
@@ -810,7 +1058,10 @@ async function addFiles(files, replaceTileId = null, { quiet = false } = {}) {
         const t = tileById(replaceTileId);
         if (t) t.trackId = id;
       } else {
-        state.show.tiles.push(newTile(id, cleanName(f.name)));
+        const t = newTile(id, cleanName(f.name));
+        const sec = lastSectionId(state.show);
+        if (sec) t.section = sec;
+        state.show.tiles.push(t);
       }
     }
     await saveShow();
@@ -822,7 +1073,7 @@ async function addFiles(files, replaceTileId = null, { quiet = false } = {}) {
       renderAll();
       throw err;
     }
-    alert('Could not save audio: ' + (err.message || err));
+    tell('Could not save audio: ' + (err.message || err));
   }
   state.bannerMsg = null;
   renderAll();
@@ -849,9 +1100,10 @@ async function openShow(id) {
   const show = state.shows.find((s) => s.id === id);
   if (!show) return;
   if (engine.players.size) engine.stopAll(0.5);
-  state.show = show;
+  state.show = normalize(show);
   await db.setMeta('currentShow', id);
   await loadNext();
+  await loadCollapsed();
   renderAll();
   loadShowAudio();
   notify();
@@ -862,8 +1114,8 @@ function loadShowAudio() {
   engine.loadShow(state.show.tiles);
 }
 
-async function createShow(name, tiles = []) {
-  const show = { id: uid(), name, tiles, updatedAt: Date.now() };
+async function createShow(name, tiles = [], sections = []) {
+  const show = { id: uid(), name, tiles, sections, updatedAt: Date.now() };
   await db.put('shows', show);
   state.shows.push(show);
   return show;
@@ -886,14 +1138,14 @@ function openShowsSheet() {
     list,
     el('div', { class: 'btn-row' },
       act('New show', async () => {
-        const name = prompt('Name for the new show', 'New show');
+        const name = await ask({ title: 'New show', input: 'New show', ok: 'Create' });
         if (!name) return;
         const s = await createShow(name.trim());
         sheet().close();
         await openShow(s.id);
       }, 'btn primary'),
       act('Rename', async () => {
-        const name = prompt('Rename show', state.show.name);
+        const name = await ask({ title: 'Rename show', input: state.show.name, ok: 'Rename' });
         if (!name) return;
         state.show.name = name.trim();
         await saveShow();
@@ -902,7 +1154,7 @@ function openShowsSheet() {
         notify();
       }),
       act('Duplicate', async () => {
-        const copy = await createShow(`${state.show.name} (copy)`, state.show.tiles.map((t) => ({ ...t, id: uid() })));
+        const copy = await createShow(`${state.show.name} (copy)`, state.show.tiles.map((t) => ({ ...t, id: uid() })), (state.show.sections || []).map((x) => ({ ...x })));
         sheet().close();
         await openShow(copy.id);
       })),
@@ -919,7 +1171,7 @@ function openShowsSheet() {
         } catch (err) {
           state.bannerMsg = null;
           renderBanner();
-          alert('Export failed: ' + (err.message || err));
+          tell('Export failed: ' + (err.message || err));
         }
       }),
       act('Import backup', () => $('#backupPicker').click())),
@@ -928,9 +1180,8 @@ function openShowsSheet() {
     el('div', { class: 'divider' }),
     el('div', { class: 'btn-row' },
       act('Delete this show', async () => {
-        if (state.shows.length === 1) { alert('You need at least one show.'); return; }
-        if (!confirm(`Delete the show "${state.show.name}"? Its audio stays on the iPad.`)) return;
-        engine.stopAll(0);
+        if (state.shows.length === 1) { tell('You need at least one show.'); return; }
+        if (!(await ask({ title: 'Delete show?', message: `Delete the show "${state.show.name}"? Its audio stays on the iPad.`, ok: 'Delete', danger: true }))) return;
         await db.del('shows', state.show.id);
         state.shows = state.shows.filter((s) => s !== state.show);
         sheet().close();
@@ -969,8 +1220,11 @@ function updateRow() {
   if (!state.updateReady) return el('div', { class: 'muted' }, 'You have the latest version.');
   return el('div', { class: 'btn-row' }, el('button', {
     class: 'btn primary', type: 'button',
-    onclick: () => {
-      if (engine.players.size && !confirm('Audio is playing. Update and reload now?')) return;
+    onclick: async () => {
+      if (engine.players.size) {
+        tell('Audio is playing. Update when nothing is playing, so the show isn\'t cut off.');
+        return;
+      }
       const w = state.swReg && state.swReg.waiting;
       if (w) w.postMessage('skipWaiting');
       else location.reload();
@@ -981,8 +1235,8 @@ function updateRow() {
 async function cleanUnusedAudio() {
   const used = new Set(state.shows.flatMap((s) => s.tiles.map((t) => t.trackId)));
   const unused = [...state.tracks.keys()].filter((id) => !used.has(id));
-  if (!unused.length) { alert('All saved audio is used by a show.'); return; }
-  if (!confirm(`Remove ${unused.length} audio file${unused.length > 1 ? 's' : ''} that no show uses?`)) return;
+  if (!unused.length) { tell('All saved audio is used by a show.'); return; }
+  if (!(await ask({ title: 'Clean up audio?', message: `Remove ${unused.length} audio file${unused.length > 1 ? 's' : ''} that no show uses?`, ok: 'Remove', danger: true }))) return;
   for (const id of unused) { await db.del('tracks', id); state.tracks.delete(id); }
   openShowsSheet();
 }
@@ -1000,7 +1254,7 @@ async function importBackup(file) {
   } catch (err) {
     state.bannerMsg = null;
     renderBanner();
-    alert('Import failed: ' + (err.message || err));
+    tell('Import failed: ' + (err.message || err));
   }
 }
 
@@ -1054,7 +1308,9 @@ async function init() {
   if (!state.shows.length) await createShow('My first show');
   const currentId = await db.getMeta('currentShow');
   state.show = state.shows.find((s) => s.id === currentId) || state.shows[0];
+  normalize(state.show);
   await loadNext();
+  await loadCollapsed();
 
   engine.addEventListener('prep', () => { updateTiles(); renderStatus(); renderBanner(); notify(); });
   engine.addEventListener('playback', () => { kick(); notify(); });
