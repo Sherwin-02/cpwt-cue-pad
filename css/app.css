@@ -561,3 +561,4 @@ body.remote-pairing #remoteAddBtn { display: none; }
 .join-status { margin-top: 10px; }
 select.text-input { appearance: auto; }
 .field[hidden] { display: none; }
+.status .audio-note { color: var(--white); font-weight: 600; }

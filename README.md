@@ -89,6 +89,10 @@ MP3 at 320 kbps, 44.1 kHz is recommended. AAC (.m4a) and WAV also work. Trim sil
 
 When a show opens, each cue's audio is decoded once and its first 15 seconds is kept in memory. Tapping a tile plays that straight away. Meanwhile, the full track is decoded in the background and scheduled to take over exactly where the first 15 seconds end, down to the sample, so the join is inaudible. The full track is released when the cue stops. This keeps about 40 cues ready in roughly 230 MB, rather than the ~3 GB needed to hold every song fully decoded.
 
+## If the audio interface drops out
+
+If a loose USB hub or cable makes the audio interface disconnect for a moment, iPadOS can leave the app's audio stuck. Cue Pad now watches for that: a full-screen "Audio output lost" message appears, and the next tap anywhere (or a pedal press) rebuilds the audio output without reloading. Any cue that was playing is paused where the sound stopped, so ▶ carries on from there, and the top bar says "Audio reconnected". If the sound ever stops without that message, use **Settings → Reset audio**.
+
 ## Backups
 
 **Shows → Export backup** saves one `.cuepad` file containing the show and all its audio. Keep a copy in iCloud Drive. **Import backup** restores it, on this iPad or another one.
@@ -112,4 +116,5 @@ Smoke test (needs Playwright and ffmpeg):
 node tests/smoke.mjs
 node tests/remote.mjs
 node tests/go.mjs
+node tests/recover.mjs
 ```
