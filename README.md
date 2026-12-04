@@ -30,6 +30,7 @@ On the day:
 | ◢ Fade in | Starts the Next cue fading in (whatever was playing fades out over the same time). On a paused cue, it carries on fading in |
 | ◣ Fade out | Fades everything playing out, then stops |
 | ⏹ Stop all | Stops everything immediately |
+| EQ | A basic Low / Mid / High equaliser for the main output, ±12 dB each, saved on the iPad. The button lights up while the EQ is changing the sound. Tap a dB value to set that band back to 0, use **EQ on** to compare, or **Reset to flat**. Boosting a band lowers the overall level by the same amount so loud tracks don't distort. Main iPad only |
 | ⚙︎ Settings | Fade in / Fade out time (default 5 seconds) |
 | Edit | Add, rename, recolour, drag to rearrange or delete cues, add sections, and change cue settings. Taps don't play in Edit mode (use Preview). Audio that's already playing carries on |
 | Show name | Switch shows, create, rename, duplicate, delete, export or import a backup |
