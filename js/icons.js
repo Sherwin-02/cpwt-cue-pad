@@ -18,6 +18,11 @@ export const ICONS = {
   stop: svg('<rect x="11" y="11" width="26" height="26" rx="3" fill="currentColor"/>'),
   fromStart: svg('<rect x="9" y="10" width="5" height="28" rx="1.5" fill="currentColor"/><path d="M39 10 L17 24 L39 38 Z" fill="currentColor" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>'),
   fadeIn: (secs) => svg('<path d="M6 38 L42 38 L42 10 Z" fill="currentColor" opacity="0.9"/>', `In ${secs}s`),
+  // Two arrows chasing round a loop.
+  loop: svg('<path d="M10 22 A12 10 0 0 1 22 12 L33 12" fill="none" stroke="currentColor" stroke-width="3.4" stroke-linecap="round"/>'
+    + '<path d="M29 6.5 L35 12 L29 17.5" fill="none" stroke="currentColor" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/>'
+    + '<path d="M38 26 A12 10 0 0 1 26 36 L15 36" fill="none" stroke="currentColor" stroke-width="3.4" stroke-linecap="round"/>'
+    + '<path d="M19 30.5 L13 36 L19 41.5" fill="none" stroke="currentColor" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/>', 'Loop'),
   fadeOut: (secs) => svg('<path d="M6 10 L6 38 L42 38 Z" fill="currentColor" opacity="0.9"/>', `Out ${secs}s`),
 };
 

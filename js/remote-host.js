@@ -65,6 +65,7 @@ function addLink(link) {
     else if (m.t === 'volume') api.setVolume(m.v);
     else if (m.t === 'seek') api.seekBy(Number(m.delta) || 0);
     else if (m.t === 'seekTo') api.seekTo(Number(m.pos) || 0);
+    else if (m.t === 'loop') api.setLoop(!!m.on);
     else if (m.t === 'fadeMode') api.setFadeMode(!!m.on);
     else if (m.t === 'openShow') {
       Promise.resolve(api.openShow(String(m.id || ''))).then((msg) => {

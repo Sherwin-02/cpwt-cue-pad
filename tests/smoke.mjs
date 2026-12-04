@@ -173,11 +173,52 @@ await page.locator('#stopAll').dispatchEvent('pointerdown');
 await page.waitForTimeout(200);
 check((await page.textContent('.tp-name')) === 'Nothing playing' && await page.$eval('.tp-slider', (n) => n.disabled), 'transport goes idle when nothing plays');
 
+// Loop button: turns looping on and off for the cue that is playing.
+const lstate = (id) => page.evaluate((i) => { const e = window.cuepad.engine; const p = e.position(i); return p ? { ...p, playing: e.isPlaying(i) } : null; }, id);
+check(await page.isDisabled('#loopBtn'), 'Loop is off with nothing playing');
+await page.locator(`.tile[data-id="${ids[0]}"]`).dispatchEvent('pointerdown');
+await page.waitForTimeout(300);
+await page.locator('#loopBtn').dispatchEvent('pointerdown');
+await page.waitForTimeout(100);
+check(await page.getAttribute('#loopBtn', 'aria-pressed') === 'true', 'Loop button lights up');
+check(!(await page.evaluate((i) => window.cuepad.state.show.tiles.find((t) => t.id === i).loop, ids[0])), 'Loop leaves the tile setting alone');
+await page.waitForTimeout(4200);
+const l1 = await lstate(ids[0]);
+check(l1 && l1.playing && l1.loop && l1.pos < 1.5, `a short cue keeps looping past its end (${l1 && l1.pos.toFixed(2)} s)`);
+check((await page.textContent('.tp-left')) === 'loop', 'Now strip shows it is looping');
+await page.screenshot({ path: path.join(fixtures, 'loop-ipad.png') });
+await page.locator('#loopBtn').dispatchEvent('pointerdown');
+await page.waitForTimeout(100);
+const l2 = await lstate(ids[0]);
+check(l2 && l2.playing && !l2.loop && Math.abs(l2.pos - l1.pos - 0.1) < 0.2, 'Loop off carries on from the same place');
+await page.waitForTimeout(4200);
+check(!(await has(ids[0])), 'with Loop off the cue ends normally');
+// A long cue, past the first 15 s (full track)
+await page.locator(`.tile[data-id="${ids[1]}"]`).dispatchEvent('pointerdown');
+await page.waitForFunction((i) => !!window.cuepad.engine.players.get(i)?.full, ids[1], { timeout: 10000 });
+await page.evaluate(() => window.cuepad.seekTo(38));
+await page.waitForTimeout(200);
+await page.evaluate(() => window.cuepad.setLoop(true));
+// Seamless: the swapped source starts at the exact sample the old one reaches.
+const swap = await page.evaluate((i) => { const pl = window.cuepad.engine.players.get(i); return pl.sources.length === 1 && pl.sources[0].loop; }, ids[1]);
+check(swap, 'Loop on hands over to one looping source');
+await page.waitForTimeout(2500);
+const l3 = await lstate(ids[1]);
+check(l3 && l3.playing && l3.pos < 2, `a long cue loops back to its start (${l3 && l3.pos.toFixed(2)} s)`);
+await page.locator('#pauseAll').dispatchEvent('pointerdown');
+await page.waitForTimeout(150);
+await page.locator('#pauseAll').dispatchEvent('pointerdown');
+await page.waitForTimeout(150);
+check((await lstate(ids[1])).loop, 'Loop stays on through pause and resume');
+await page.locator('#stopAll').dispatchEvent('pointerdown');
+await page.waitForTimeout(300);
+check(await page.getAttribute('#loopBtn', 'aria-pressed') === 'false' && await page.isDisabled('#loopBtn'), 'Loop button goes off when nothing plays');
+
 // Controls sit under the slider, with symbols
 const box = (sel) => page.$eval(sel, (n) => { const r = n.getBoundingClientRect(); return { top: r.top, bottom: r.bottom }; });
 const sl = await box('.tp-slider');
 let below = true;
-for (const sel of ['#goBtn', '#fromStart', '#back10', '#pauseAll', '#fwd10', '#fadeInBtn', '#fadeOutBtn', '#fadeMode', '#stopAll']) if ((await box(sel)).top < sl.bottom) below = false;
+for (const sel of ['#goBtn', '#fromStart', '#back10', '#pauseAll', '#fwd10', '#loopBtn', '#fadeInBtn', '#fadeOutBtn', '#fadeMode', '#stopAll']) if ((await box(sel)).top < sl.bottom) below = false;
 check(below, 'all control buttons are below the position slider');
 check(await page.$$eval('#fromStart svg, #back10 svg, #fwd10 svg, #pauseAll svg, #stopAll svg', (n) => n.length) === 5, 'From start, ±10, Pause and Stop are symbols');
 const overflow = await page.evaluate(() => document.documentElement.scrollWidth > innerWidth || [...document.querySelectorAll('.bottombar > *')].some((n) => n.getBoundingClientRect().right > innerWidth + 1));

@@ -650,6 +650,7 @@ function setupControls() {
     onSeekTo: (pos) => sendCmd({ t: 'seekTo', pos }),
     onFadeToggle: (on) => sendCmd({ t: 'fadeMode', on }),
     onFromStart: () => sendCmd({ t: 'fromStart' }),
+    onLoop: (on) => sendCmd({ t: 'loop', on }),
     onFadeIn: () => sendCmd({ t: 'fadeIn' }),
     onFadeOut: () => sendCmd({ t: 'fadeAll' }),
   });

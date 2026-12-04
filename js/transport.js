@@ -1,7 +1,7 @@
 // Transport for the current cue, shared by the main iPad and the remote.
 // The strip above the bottom bar shows the cue's name and position slider; the
 // buttons under it (from start, -10s, +10s, fade in, fade out and the Fade
-// switch) live in the bottom bar, with Pause and Stop all.
+// switch and Loop) live in the bottom bar, with Pause and Stop all.
 import { ICONS, fadeLabel } from './icons.js';
 
 const fmt = (sec) => {
@@ -12,7 +12,7 @@ const fmt = (sec) => {
 
 const $ = (s) => document.querySelector(s);
 
-export function createTransport(root, { onSeekBy, onSeekTo, onFadeToggle, onFromStart, onFadeIn, onFadeOut }) {
+export function createTransport(root, { onSeekBy, onSeekTo, onFadeToggle, onFromStart, onFadeIn, onFadeOut, onLoop }) {
   root.classList.add('transport');
   root.innerHTML = `
     <div class="tp-title" aria-live="polite"><span class="tp-tag">Now</span><span class="tp-name">Nothing playing</span></div>
@@ -29,6 +29,8 @@ export function createTransport(root, { onSeekBy, onSeekTo, onFadeToggle, onFrom
   const fadeIn = $('#fadeInBtn');
   const fadeOut = $('#fadeOutBtn');
   const fadeBtn = $('#fadeMode');
+  const loopBtn = $('#loopBtn');
+  loopBtn.innerHTML = ICONS.loop;
   back.innerHTML = ICONS.back10;
   fwd.innerHTML = ICONS.fwd10;
   fromStart.innerHTML = ICONS.fromStart;
@@ -46,6 +48,7 @@ export function createTransport(root, { onSeekBy, onSeekTo, onFadeToggle, onFrom
   for (const b of [back, fwd]) press(b, () => { if (focus) onSeekBy(Number(b.dataset.d)); });
   press(fromStart, () => { if (focus) onFromStart(); });
   press(fadeIn, () => onFadeIn());
+  press(loopBtn, () => { if (focus && onLoop) onLoop(!focus.loop); });
   press(fadeOut, () => onFadeOut());
   slider.addEventListener('pointerdown', () => { dragging = true; });
   slider.addEventListener('input', () => {
@@ -94,7 +97,12 @@ export function createTransport(root, { onSeekBy, onSeekTo, onFadeToggle, onFrom
       fadeOut.disabled = !o.canFadeOut;
       root.classList.toggle('idle', !f);
       slider.disabled = !f;
-      back.disabled = fwd.disabled = fromStart.disabled = !f;
+      back.disabled = fwd.disabled = fromStart.disabled = loopBtn.disabled = !f;
+      const looping = !!(f && f.loop);
+      if (loopBtn.getAttribute('aria-pressed') !== String(looping)) {
+        loopBtn.setAttribute('aria-pressed', String(looping));
+        loopBtn.setAttribute('aria-label', looping ? 'Looping. Press to let the cue play to the end' : 'Loop the current cue');
+      }
       if (!f) {
         const idle = armed ? `Next tile fades in over ${fadeLabel(fadeSecs)}s` : 'Nothing playing';
         if (name.textContent !== idle) name.textContent = idle;

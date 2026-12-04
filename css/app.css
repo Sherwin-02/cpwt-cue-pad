@@ -484,6 +484,8 @@ body.remote-pairing .transport { display: none; }
 .btn.ctl.stop { min-width: 80px; background: var(--danger); color: var(--white); border: none; box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.25) inset; margin-left: auto; }
 .btn.tp-fade { padding: 8px 12px; min-width: 96px; height: 62px; background: transparent; color: var(--apricot); border: 2px solid rgba(242, 183, 142, 0.6); border-radius: 14px; }
 .btn.tp-fade[aria-pressed="true"] { background: var(--apricot); color: var(--wine); border-color: var(--apricot); }
+/* Loop on: the current cue repeats until stopped */
+.btn.ctl.tp-loop[aria-pressed="true"] { background: var(--apricot); color: var(--wine); border-color: var(--apricot); }
 /* In pressed with nothing playing: the next tile tapped fades in */
 #fadeInBtn.armed { background: var(--apricot); color: var(--wine); box-shadow: 0 0 0 3px var(--cream); animation: armPulse 1.2s ease-in-out infinite; }
 .transport.armed .tp-name { color: var(--apricot); opacity: 1; font-weight: 800; }
@@ -498,12 +500,12 @@ body.remote-pairing .transport { display: none; }
   .bottombar { gap: 6px; padding-left: 10px; padding-right: 10px; }
   .ctl-group { display: contents; }
   .next-box { flex: 1 1 100%; max-width: none; }
-  /* Bases add up to just under one row, so the three fade buttons wrap below */
+  /* Bases add up to just under one row, so Loop and the fade buttons wrap below */
   .btn.go { flex: 1.3 1 18%; min-width: 0; padding: 10px 4px; font-size: 19px; }
   .btn.ctl { flex: 1 1 12%; min-width: 0; height: 54px; padding: 4px; }
   .btn.ctl .ico { width: 30px; height: 30px; }
   .btn.ctl.stop { min-width: 0; margin-left: 0; }
-  #fadeInBtn, #fadeOutBtn, #fadeMode { order: 2; flex: 1 1 28%; min-width: 0; height: 48px; }
+  #loopBtn, #fadeInBtn, #fadeOutBtn, #fadeMode { order: 2; flex: 1 1 21%; min-width: 0; height: 48px; }
   .btn.ctl.labelled { flex-direction: row; gap: 6px; }
   .btn.ctl.labelled .ico { width: 20px; height: 20px; }
   .btn.tp-fade { padding: 4px 6px; font-size: 15px; }
