@@ -97,6 +97,12 @@ MP3 at 320 kbps, 44.1 kHz is recommended. AAC (.m4a) and WAV also work. Trim sil
 
 When a show opens, each cue's audio is decoded once and its first 15 seconds is kept in memory. Tapping a tile plays that straight away. Meanwhile, the full track is decoded in the background and scheduled to take over exactly where the first 15 seconds end, down to the sample, so the join is inaudible. The full track is released when the cue stops. This keeps about 40 cues ready in roughly 230 MB, rather than the ~3 GB needed to hold every song fully decoded.
 
+## If the audio interface drops out
+
+If a loose USB hub or cable makes the audio interface disconnect, iPadOS moves the sound to the built-in speakers, and back to the interface when it reconnects. Safari's audio often dies on that switch (WebKit bug 232640), so Cue Pad watches for it and restarts its audio within about a second, without reloading. A cue that was playing carries on from where it would be by now, so it stays in time with the stage, with a short gap at each switch. The top bar shows "Audio output changed".
+
+If the iPad won't let the audio restart on its own, the screen says so, and one tap anywhere (or a pedal press) brings the sound back, still in time. If the sound is ever silent without any message, use **Settings → Reset audio**.
+
 ## Backups
 
 **Shows → Export backup** saves one `.cuepad` file containing the show and all its audio. Keep a copy in iCloud Drive. **Import backup** restores it, on this iPad or another one.
@@ -121,4 +127,5 @@ node tests/smoke.mjs
 node tests/remote.mjs
 node tests/go.mjs
 node tests/sections.mjs
+node tests/recover.mjs
 ```
