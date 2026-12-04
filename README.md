@@ -50,7 +50,7 @@ Per-cue settings: name, colour, volume (0 to 150%), trim (start and end points),
 
 ## Sections and rearranging (Edit mode)
 
-**Sections** group cues under a heading, one per event or part of the programme. In Edit mode tap **+ New section** and name it. Each section starts on a new row under its heading, on the main iPad and on remotes. New cues go into the last section. Tap a heading in Edit mode to rename it, move it up or down, **Make GO start this section**, or remove it (its cues move up to the section above; nothing is deleted). GO runs straight through the sections in order.
+**Sections** group cues under a heading, one per event or part of the programme. In Edit mode tap **+ New section** and name it. Each section starts on a new row under its heading, on the main iPad and on remotes. New cues go into the last section. Tap a heading in Edit mode to rename it, move it up or down, **Make GO start this section**, or remove it (its cues move up to the section above; nothing is deleted). GO runs straight through the sections in order. Tap the **▾** arrow on a heading to hide that section's cues (**▸** shows them again), so the other tiles get more room. A hidden section still shows **● Playing** or **Next** on its heading. Each device remembers its own hidden sections.
 
 **Drag to rearrange.** In Edit mode, drag a cue to a new place. On the iPad, if the cues all fit on screen, just drag. If the grid scrolls (lots of cues), hold the cue for a moment, then drag. Drop it on the left or right half of another cue to go before or after it, or on a section heading (or an empty section's strip) to move it into that section. A plain tap still opens the cue. Rearranging only works in Edit mode, so a brush during a show can't move anything.
 

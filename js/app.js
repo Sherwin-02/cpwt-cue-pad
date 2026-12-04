@@ -10,7 +10,7 @@ import { sectionsOf, normalize, groupsOf, lastSectionId, moveTileTo } from './se
 import { renderPauseBtn, setupOrientationGuard, squareGrid } from './layout.js';
 import { createEditors, fmtPrecise } from './editor.js';
 
-export const APP_VERSION = '1.12.0';
+export const APP_VERSION = '1.12.1';
 
 const COLORS = [
   { key: 'none', name: 'None' },
@@ -68,6 +68,7 @@ const state = {
   fits: false,
   bannerMsg: null,
   nextId: null,
+  collapsed: new Set(), // section ids hidden on this device
   fadeMode: false,
   fadeTime: 5, // seconds, for the Fade in / Fade out buttons
   fadeArmed: false, // In was pressed with nothing playing: the next cue started fades in
@@ -381,7 +382,7 @@ const EMPTY_H = 52; // "drag cues here" strip for an empty section in Edit mode
 function layoutGrid() {
   const grid = $('#grid');
   const groups = state.show ? groupsOf(state.show) : [];
-  const sizes = groups.map((g) => g.tiles.length);
+  const sizes = groups.map((g) => (isCollapsed(g.section) ? 0 : g.tiles.length));
   if (state.editing) {
     if (!sizes.length) sizes.push(0);
     sizes[sizes.length - 1] += 2; // + Add tracks, + Section
@@ -390,7 +391,7 @@ function layoutGrid() {
   let fixedRows = 0;
   for (const g of groups) {
     if (g.section) { fixedH += HEAD_H; fixedRows++; }
-    if (g.section && state.editing && !g.tiles.length) { fixedH += EMPTY_H; fixedRows++; }
+    if (g.section && state.editing && !g.tiles.length && !isCollapsed(g.section)) { fixedH += EMPTY_H; fixedRows++; }
   }
   const res = squareGrid(grid, sizes.length ? sizes : 0, { minSide: window.innerWidth < 700 ? 100 : 96, fixedH, fixedRows });
   state.fits = res.fits;
@@ -456,13 +457,31 @@ function tileNode(tile, index) {
   return node;
 }
 
+// Collapsed sections (▸) hide their cues on this device; remembered per show.
+const isCollapsed = (section) => !!section && state.collapsed.has(section.id);
+
+async function loadCollapsed() {
+  const ids = state.show ? await db.getMeta(`collapsed:${state.show.id}`, []) : [];
+  state.collapsed = new Set(Array.isArray(ids) ? ids : []);
+}
+
+function toggleSection(id) {
+  if (state.collapsed.has(id)) state.collapsed.delete(id); else state.collapsed.add(id);
+  db.setMeta(`collapsed:${state.show.id}`, [...state.collapsed]).catch(() => {});
+  renderGrid();
+}
+
 function sectionHead(section, count) {
-  if (state.editing) {
-    return el('button', { class: 'sec-head', type: 'button', dataset: { section: section.id } },
-      el('span', { class: 'sec-name' }, section.name), el('span', { class: 'sec-count' }, `${count} cue${count === 1 ? '' : 's'} · ✎ Edit`));
-  }
-  return el('div', { class: 'sec-head', dataset: { section: section.id } },
-    el('span', { class: 'sec-name' }, section.name), el('span', { class: 'sec-count' }, `${count} cue${count === 1 ? '' : 's'}`));
+  const shut = isCollapsed(section);
+  return el('button', {
+    class: `sec-head${shut ? ' collapsed' : ''}`, type: 'button',
+    dataset: { section: section.id },
+    'aria-expanded': String(!shut),
+  },
+  el('span', { class: 'sec-toggle', 'aria-label': shut ? 'Show this section' : 'Hide this section' }, shut ? '▸' : '▾'),
+  el('span', { class: 'sec-name' }, section.name),
+  el('span', { class: 'sec-badge' }, ''),
+  el('span', { class: 'sec-count' }, `${count} cue${count === 1 ? '' : 's'}${state.editing ? ' · ✎ Edit' : ''}`));
 }
 
 function renderGrid() {
@@ -472,6 +491,7 @@ function renderGrid() {
   const tiles = state.show ? state.show.tiles : [];
   for (const g of state.show ? groupsOf(state.show) : []) {
     if (g.section) grid.append(sectionHead(g.section, g.tiles.length));
+    if (isCollapsed(g.section)) continue;
     for (const { tile, index } of g.tiles) grid.append(tileNode(tile, index));
     if (g.section && state.editing && !g.tiles.length) {
       grid.append(el('div', { class: 'sec-empty', dataset: { section: g.section.id } }, 'Empty section. Drag cues here.'));
@@ -528,6 +548,17 @@ function updateTiles() {
     if (info.textContent !== text) info.textContent = text;
   }
   renderPauseBtn($('#pauseAll'), pauseState());
+  // A hidden section still says when one of its cues is playing or is next.
+  if (state.collapsed.size) {
+    const nextId = nextInfo().id;
+    for (const head of document.querySelectorAll('#grid .sec-head.collapsed')) {
+      const sec = head.dataset.section;
+      const inSec = tiles.filter((t) => t.section === sec);
+      const text = inSec.some((t) => engine.players.has(t.id)) ? '● Playing' : inSec.some((t) => t.id === nextId) ? 'Next' : '';
+      const badge = head.querySelector('.sec-badge');
+      if (badge.textContent !== text) { badge.textContent = text; badge.classList.toggle('on', !!text); }
+    }
+  }
   if (transport) transport.update(focusInfo(), transportOpts());
   const now = $('#now');
   if (!nowParts.length) {
@@ -607,7 +638,11 @@ function setupGridInput() {
         const n = down.el;
         if (n.id === 'addTile') $('#filePicker').click();
         else if (n.id === 'addSection') addSection();
-        else if (n.classList.contains('sec-head')) { if (state.editing) openSectionEditor(n.dataset.section); }
+        else if (n.classList.contains('sec-head')) {
+          // The arrow always shows / hides; in Edit mode the rest of the heading edits it.
+          if (state.editing && !e.target.closest('.sec-toggle')) openSectionEditor(n.dataset.section);
+          else toggleSection(n.dataset.section);
+        }
         else if (n.classList.contains('sec-empty')) {}
         else if (state.editing) openTileEditor(n.dataset.id);
         else triggerTile(n.dataset.id);
@@ -1052,6 +1087,7 @@ async function openShow(id) {
   state.show = normalize(show);
   await db.setMeta('currentShow', id);
   await loadNext();
+  await loadCollapsed();
   renderAll();
   loadShowAudio();
   notify();
@@ -1258,6 +1294,7 @@ async function init() {
   state.show = state.shows.find((s) => s.id === currentId) || state.shows[0];
   normalize(state.show);
   await loadNext();
+  await loadCollapsed();
 
   engine.addEventListener('prep', () => { updateTiles(); renderStatus(); renderBanner(); notify(); });
   engine.addEventListener('playback', () => { kick(); notify(); });

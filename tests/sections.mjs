@@ -201,7 +201,29 @@ await page.waitForFunction(() => window.cuepad && window.cuepad.state.show && wi
 const c2 = await C();
 check(c2.sections.join('|') === 'Dance Night' && c2.ids.join() === c.ids.join(), 'sections and order are saved');
 await page.click('#startOverlay').catch(() => {});
+
+// ▾ / ▸ hides and shows a section
+const dnCount = c2.secs.filter((x) => x !== null).length;
+const visible = () => page.$$eval('#grid .tile[data-id]', (n) => n.length);
+const allTiles = await visible();
+await page.click('.sec-head .sec-toggle');
+check(await visible() === allTiles - dnCount && (await page.textContent('.sec-head .sec-toggle')) === '▸', 'tapping the arrow hides the section\'s cues');
+await page.waitForFunction(() => window.cuepad.state.show.tiles.every((t) => window.cuepad.engine.prepStatus(t.id) === 'ready'), null, { timeout: 20000 });
+await page.evaluate(() => { const c = window.cuepad; c.state.nextId = c.state.show.tiles.find((t) => t.section).id; });
+await page.locator('#goBtn').dispatchEvent('pointerdown');
+await page.waitForTimeout(200);
+check((await page.textContent('.sec-head .sec-badge')) === '● Playing', 'a hidden section shows when one of its cues is playing');
+await page.locator('#stopAll').dispatchEvent('pointerdown');
+await page.reload();
+await page.waitForFunction(() => window.cuepad && window.cuepad.state.show && document.querySelector('.sec-head'));
+check(await visible() === allTiles - dnCount, 'a hidden section stays hidden after a reload');
+await page.click('#startOverlay').catch(() => {});
 await page.click('#editBtn');
+await page.click('.sec-head .sec-name');
+check(await page.evaluate(() => document.querySelector('#sheet').open), 'in Edit mode the heading name still opens the section settings');
+await page.click('#sheet .sheet-head button');
+await page.click('.sec-head .sec-toggle');
+check(await visible() === allTiles, 'the arrow shows the section again (also in Edit mode)');
 await page.screenshot({ path: path.join(fixtures, 'sections-edit.png') });
 await page.click('#editBtn');
 await page.screenshot({ path: path.join(fixtures, 'sections.png') });

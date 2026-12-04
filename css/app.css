@@ -571,7 +571,11 @@ select.text-input { appearance: auto; }
 .sec-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 60%; }
 .sec-count { order: 2; font-size: 12px; font-weight: 600; letter-spacing: 0.02em; text-transform: none; color: var(--cream); opacity: 0.75; white-space: nowrap; }
 button.sec-head { cursor: pointer; border-radius: 8px; }
-button.sec-head .sec-count { opacity: 1; color: var(--apricot); }
+.sec-toggle { flex: 0 0 auto; width: 30px; height: 30px; display: inline-flex; align-items: center; justify-content: center; margin-left: -4px; border-radius: 8px; background: var(--maroon); color: var(--apricot); font-size: 16px; letter-spacing: 0; }
+.sec-head.collapsed .sec-name { opacity: 0.85; }
+.sec-badge { order: 2; display: none; padding: 2px 8px; border-radius: 6px; font-size: 11px; letter-spacing: 0.06em; background: var(--rust); color: var(--white); white-space: nowrap; }
+.sec-badge.on { display: inline-block; }
+
 .sec-empty {
   grid-column: 1 / -1; height: 52px;
   display: flex; align-items: center; justify-content: center;
