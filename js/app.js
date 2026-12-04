@@ -8,7 +8,7 @@ import { createReceiver } from './upload.js';
 import { renderPauseBtn, setupOrientationGuard, squareGrid } from './layout.js';
 import { createEditors, fmtPrecise } from './editor.js';
 
-export const APP_VERSION = '1.9.0';
+export const APP_VERSION = '1.10.0';
 
 const COLORS = [
   { key: 'none', name: 'None' },
